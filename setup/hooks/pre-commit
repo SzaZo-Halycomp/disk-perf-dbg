@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# gitleaks pre-commit hook. Enabled by setup/bootstrap.sh (git config core.hooksPath setup/hooks).
+# See docs/decisions/010-no-secrets-in-git.md. Do not bypass with --no-verify.
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not installed (or not on your PATH), so the commit is blocked." >&2
+  echo "pre-commit: run ./setup/bootstrap.sh (it installs gitleaks), then commit again." >&2
+  exit 1
+fi
+
+# gitleaks >= 8.19 uses 'gitleaks git'; older 8.x uses 'gitleaks protect'.
+ver=$(gitleaks version 2>/dev/null | sed 's/^v//')
+major=${ver%%.*}
+rest=${ver#*.}
+minor=${rest%%.*}
+case "$major$minor" in
+  *[!0-9]*|"") major=0; minor=0 ;;
+esac
+
+if [ "$major" -gt 8 ] || { [ "$major" -eq 8 ] && [ "$minor" -ge 19 ]; }; then
+  gitleaks git --pre-commit --staged --redact
+else
+  gitleaks protect --staged --redact
+fi

@@ -1,0 +1,57 @@
+# AGENTS.md: Disk debug tool
+
+Rules for humans and AI tools working in this repo. `CLAUDE.md` only imports this file.
+Keep it under 100 lines: it is a map, not a manual. The team workflow comes from
+team-workflow 0c456f3 (installed 2026-12-07). Its ADRs explain the reasons.
+
+## What this repo is
+
+fbmon: a single Docker container with a web UI that watches host, disk, ZFS, network and
+Firebird metrics, detects hangs and writes a report that names the bottleneck. It is a LAN
+debug tool for the people who run Firebird apps (for example PTS on TrueNAS SCALE).
+
+## Map: read these when you need them
+
+| Path | What's in it | Read it when |
+| --- | --- | --- |
+| `docs/INDEX.md` | Every doc, with "what / when to read" | You look for anything |
+| `docs/SPEC.md` | fbmon spec: the source of truth | Before any design or code change |
+| `docs/CLAUDE.md` | Go rules, code layout, milestones M0–M9 | Before writing code |
+| `docs/decisions/` | Project ADRs | Before changing an approach |
+| `team/INDEX.md` | Members, status files, session notes | Before you start or claim work |
+| `setup/` | `bootstrap.sh`, git hooks | Setting up a machine |
+| `cmd/`, `internal/`, `web/` | Go service and embedded UI (planned, see `docs/CLAUDE.md`) | Working on fbmon |
+| `deploy/`, `tools/`, `testdata/` | Dockerfile and compose files, loadgen, fixtures (planned) | Building, deploying, testing |
+
+## Who am I?
+
+`git config team.handle` (set by `setup/bootstrap.sh`). If it is empty, ask the person and do not guess.
+
+## Rules
+
+1. English only in all files, commit messages and notes.
+2. Claim before you start: put the topic in `team/status/<handle>.md`. Check the other people's status first.
+3. Do not silently rewrite another person's approach. Write an ADR in `docs/decisions/` and tell the author.
+4. Edit only your own status file. Session notes are append-only.
+5. Unfinished work lives on `wip/<handle>/<topic>`. Use `/handoff` to save and `/start` to continue.
+6. Never commit secrets. Only `.env.example` is committed. Keep the gitleaks hook enabled and do not use `--no-verify`.
+7. Never commit raw Claude transcripts.
+8. Every file under `docs/` is listed in `docs/INDEX.md`. CI checks it.
+9. Point to files and avoid `@imports` (except `CLAUDE.md -> @AGENTS.md`).
+10. User-visible changes go in `CHANGELOG.md` under `[Unreleased]`.
+
+## Git rules for AI agents
+
+- Do not push to `main` and do not force-push. `main` changes only through a PR.
+- Push only `wip/<handle>/*` branches, and only when asked or during `/handoff`.
+- Stage only the files you meant to change. Commit messages: `<type>: <summary>`.
+- Stop and ask when you would need to delete, overwrite or rewrite history.
+
+## Build and test
+
+Go, `CGO_ENABLED=0`. Full list and done criteria: `docs/CLAUDE.md` ("Testing commands").
+
+- `make test` runs `go test ./...`, and `make lint` runs `go vet` and staticcheck.
+- `make dev-up` starts the dev stack (firebird:5, fbmon, loadgen).
+- `make image` builds the production image. Deploying to TrueNAS: `docs/SPEC.md` §11.6.
+- `.github/scripts/check-index.sh` runs the docs index check, the same one CI runs.

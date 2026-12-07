@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(git branch*)",
+      "Bash(git fetch*)",
+      "Bash(git pull --ff-only*)",
+      "Bash(git switch*)",
+      "Bash(git config --get*)",
+      "Bash(git config team.handle)",
+      "Bash(git rev-parse*)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git push -u origin wip/*)",
+      "Bash(git push origin wip/*)",
+      "Bash(ls*)",
+      "Bash(date*)",
+      "Bash(hostname)",
+      "Bash(mkdir -p team/sessions/*)",
+      "Bash(shellcheck *)",
+      "Bash(gitleaks *)",
+      "Bash(./setup/who.sh*)",
+      "Bash(./setup/usage.sh*)"
+    ],
+    "deny": [
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push origin main*)",
+      "Bash(git push origin HEAD:main*)",
+      "Bash(git commit --no-verify*)",
+      "Bash(git commit -n *)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean -f*)",
+      "Read(./.env)",
+      "Read(./**/.env)",
+      "Read(./.env.local)",
+      "Read(./**/.env.local)",
+      "Read(./secrets/**)",
+      "Read(./**/*.pem)",
+      "Read(./**/*.key)",
+      "Read(./**/node_modules/**)",
+      "Read(./**/.venv/**)",
+      "Read(./**/build/**)",
+      "Read(./**/dist/**)",
+      "Read(./**/.pio/**)",
+      "Read(./**/*.bin)",
+      "Read(./**/*.elf)",
+      "Read(./**/*.hex)",
+      "Read(./**/*.zip)",
+      "Read(./**/*.jsonl)"
+    ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/who.sh --hook",
+            "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/usage.sh --hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/usage.sh --hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/usage.sh --hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/usage.sh --hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
