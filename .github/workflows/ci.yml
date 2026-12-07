@@ -1,0 +1,49 @@
+# CI on every PR and on main. See docs/decisions/008-ci-on-every-pr.md
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Markdown lint
+        uses: DavidAnson/markdownlint-cli2-action@v24
+        with:
+          globs: "**/*.md"
+
+      - name: Shellcheck
+        # shellcheck is preinstalled on GitHub's Ubuntu runners
+        run: |
+          files=$(ls install.sh setup/*.sh setup/hooks/* .github/scripts/*.sh 2>/dev/null || true)
+          [ -z "$files" ] || shellcheck $files
+
+      - name: Docs index and AGENTS.md size
+        run: .github/scripts/check-index.sh
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # scan the full history
+
+      - name: Install gitleaks
+        # The binary is used directly: gitleaks-action needs a paid license for organisation repos.
+        env:
+          GITLEAKS_VERSION: 8.21.2
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz gitleaks
+          sudo mv gitleaks /usr/local/bin/gitleaks
+
+      - name: Scan for secrets
+        run: gitleaks git --redact --verbose

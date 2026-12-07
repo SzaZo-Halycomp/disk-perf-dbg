@@ -1,0 +1,33 @@
+# Secrets: only .env.example is committed. See docs/decisions/010-no-secrets-in-git.md
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Personal Claude Code settings (shared settings live in .claude/settings.json)
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Raw Claude transcripts are never committed. See docs/decisions/006-session-notes.md
+*.jsonl
+transcripts/
+
+# OS and editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Build output and dependencies
+node_modules/
+.venv/
+__pycache__/
+build/
+dist/
+.pio/
