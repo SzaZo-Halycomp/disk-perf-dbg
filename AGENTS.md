@@ -22,6 +22,7 @@ debug tool for the people who run Firebird apps (for example PTS on TrueNAS SCAL
 | `setup/` | `bootstrap.sh`, git hooks | Setting up a machine |
 | `cmd/`, `internal/`, `web/` | Go service and embedded UI (layout: `docs/CLAUDE.md`) | Working on fbmon |
 | `deploy/` | Dockerfile, example config, compose files (SPEC §11) | Building, deploying |
+| `testdata/` | Recorded fixtures (`/proc` samples) for parser tests | Writing a parser test |
 
 ## Who am I?
 
