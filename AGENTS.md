@@ -6,17 +6,22 @@ team-workflow 0c456f3 (installed 2026-12-07). Its ADRs explain the reasons.
 
 ## What this repo is
 
-<One or two sentences: what Disk debug tool is and who uses it.>
+fbmon: a single Docker container with a web UI that watches host, disk, ZFS, network and
+Firebird metrics, detects hangs and writes a report that names the bottleneck. It is a LAN
+debug tool for the people who run Firebird apps (for example PTS on TrueNAS SCALE).
 
 ## Map: read these when you need them
 
 | Path | What's in it | Read it when |
 | --- | --- | --- |
 | `docs/INDEX.md` | Every doc, with "what / when to read" | You look for anything |
+| `docs/SPEC.md` | fbmon spec: the source of truth | Before any design or code change |
+| `docs/CLAUDE.md` | Go rules, code layout, milestones M0–M9 | Before writing code |
 | `docs/decisions/` | Project ADRs | Before changing an approach |
 | `team/INDEX.md` | Members, status files, session notes | Before you start or claim work |
 | `setup/` | `bootstrap.sh`, git hooks | Setting up a machine |
-| `<part>/` | <for example firmware, hardware, app; each has its own CLAUDE.md> | Working on that part |
+| `cmd/`, `internal/`, `web/` | Go service and embedded UI (planned, see `docs/CLAUDE.md`) | Working on fbmon |
+| `deploy/`, `tools/`, `testdata/` | Dockerfile and compose files, loadgen, fixtures (planned) | Building, deploying, testing |
 
 ## Who am I?
 
@@ -44,4 +49,9 @@ team-workflow 0c456f3 (installed 2026-12-07). Its ADRs explain the reasons.
 
 ## Build and test
 
-<Commands to build, test and flash each part. Keep them short and link to the docs for details.>
+Go, `CGO_ENABLED=0`. Full list and done criteria: `docs/CLAUDE.md` ("Testing commands").
+
+- `make test` runs `go test ./...`, and `make lint` runs `go vet` and staticcheck.
+- `make dev-up` starts the dev stack (firebird:5, fbmon, loadgen).
+- `make image` builds the production image. Deploying to TrueNAS: `docs/SPEC.md` §11.6.
+- `.github/scripts/check-index.sh` runs the docs index check, the same one CI runs.
