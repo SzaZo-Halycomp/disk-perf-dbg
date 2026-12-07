@@ -92,6 +92,9 @@ test-net: | $(GO_CACHE)
 	   $(GO_IMAGE) /t/$$p.test -test.count=1 -test.v $(NET_TEST_ARGS) || exit 1; \
 	 done
 
+# Disks smart reads in the test environment (read-only device access).
+TEST_DISKS ?= $(shell lsblk -dno NAME 2>/dev/null | grep -E '^(sd[a-z]+|nvme[0-9]+n[0-9]+)$$')
+
 test-up: image
 	@mkdir -p $(TEST_DIR)/config $(TEST_DIR)/data $(TEST_DIR)/probe
 	@chmod 777 $(TEST_DIR)/config  # the container (root) saves module switches here
@@ -100,6 +103,8 @@ test-up: image
 	-@docker rm -f fbmon-test >/dev/null 2>&1
 	docker run -d --name fbmon-test --restart unless-stopped \
 	  --network host --pid host --cap-add NET_RAW --cap-add NET_ADMIN --cap-add SYS_ADMIN \
+	  --cap-add SYS_RAWIO $(foreach d,$(TEST_DISKS),--device /dev/$(d):/dev/$(d):r) \
+	  $(if $(wildcard deploy/dev/truenas.env),--env-file deploy/dev/truenas.env) \
 	  -e FBMON_LISTEN=$(TEST_BIND):$(TEST_PORT) -e FB_PASSWORD=$(FB_TEST_PASSWORD) \
 	  -v /var/run/docker.sock:/var/run/docker.sock:ro \
 	  -v $(TEST_DIR)/config:/config -v $(TEST_DIR)/data:/data \
@@ -125,9 +130,9 @@ compose-check:
 	  FB_PASSWORD=x docker compose -f $$f config -q && echo "ok  $$f" || exit 1; \
 	done
 
-# Fault scenarios (SPEC §12) against make test-up: S=slowdisk|netdelay|lockwait|noindex|longtx.
+# Fault scenarios (SPEC §12) against make test-up: S=slowdisk|netdelay|lockwait|noindex|longtx|zfsstall.
 # Each injects its fault, asks fbmon for a range report and fails when the top
 # verdict is not the expected one. slowdisk and netdelay use sudo.
 scenario:
-	@[ -x deploy/scenarios/$(S).sh ] || { echo "make scenario S=slowdisk|netdelay|lockwait|noindex|longtx" >&2; exit 2; }
+	@[ -x deploy/scenarios/$(S).sh ] || { echo "make scenario S=slowdisk|netdelay|lockwait|noindex|longtx|zfsstall" >&2; exit 2; }
 	deploy/scenarios/$(S).sh

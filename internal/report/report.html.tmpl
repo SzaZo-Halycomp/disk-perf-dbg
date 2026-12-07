@@ -154,6 +154,26 @@ code { font-size: 12px; }
 {{range .R.Firebird.LogTop}}<tr><td>{{.Severity}}</td><td>{{.Message}}</td><td class="n">{{.Count}}</td><td>{{$.T .Last}}</td></tr>{{end}}
 </table>{{end}}
 
+{{with .R.Platform}}{{if or .Pools .SMART .Containers .Jobs .ARCSizeMB.N}}
+<h2>NAS: ZFS, disk health, containers, jobs</h2>
+{{if .Pools}}<table><tr><th>Pool</th><th class="n">txgs</th><th class="n">sync p95</th><th class="n">sync max</th><th class="n">txgs over 2 s</th><th class="n">dirty max</th></tr>
+{{range .Pools}}<tr><td>{{.Pool}}</td><td class="n">{{.Txgs}}</td><td class="n">{{val .SyncP95Ms "ms"}}</td><td class="n">{{val .SyncMaxMs "ms"}}</td><td class="n">{{.SlowTxgs}}</td><td class="n">{{val .DirtyMaxMB "MiB"}}</td></tr>{{end}}
+</table>{{end}}
+{{if .ARCSizeMB.N}}<p>ZFS ARC: size {{stat .ARCSizeMB "MiB"}}; hit ratio {{stat .ARCHitPct "%"}}.</p>{{end}}
+{{if .SMART}}<h3>SMART</h3>
+<table><tr><th>Disk</th><th>Model</th><th>SMR</th><th class="n">°C</th><th class="n">power-on h</th><th class="n">load cycles</th><th class="n">per hour</th><th class="n">realloc.</th><th class="n">pending</th><th class="n">CRC</th><th>APM</th><th>Alert</th></tr>
+{{range .SMART}}<tr><td>{{.Dev}}</td><td>{{.Model}}{{if ne .State "ok"}} <span class="muted">({{.State}})</span>{{end}}</td><td>{{if .SMR}}<strong>yes</strong> <span class="muted">{{.SMRReason}}</span>{{else}}no{{end}}</td><td class="n">{{opt .Temp ""}}</td><td class="n">{{opt .POH ""}}</td><td class="n">{{opt .LoadCycles ""}}</td><td class="n">{{opt .LoadCyclesH ""}}</td><td class="n">{{opt .Realloc ""}}</td><td class="n">{{opt .Pending ""}}</td><td class="n">{{opt .CRC ""}}</td><td>{{.APM}}</td><td>{{.Alert}}</td></tr>{{end}}
+</table>{{end}}
+{{if .Containers}}<h3>Containers (busiest first)</h3>
+<table><tr><th>Container</th><th class="n">CPU p95 / max</th><th class="n">throttled max</th><th class="n">memory max</th><th class="n">of limit</th><th class="n">I/O pressure max</th><th class="n">OOM kills</th></tr>
+{{range .Containers}}<tr><td>{{.Name}}</td><td class="n">{{val .CPUPct.P95 "%"}} / {{val .CPUPct.Max "%"}}</td><td class="n">{{val .ThrottledPc.Max "%"}}</td><td class="n">{{val .MemMB.Max "MiB"}}</td><td class="n">{{val .MemLimitPct.Max "%"}}</td><td class="n">{{val .IOFullPct.Max "%"}}</td><td class="n">{{.OOMKills}}</td></tr>{{end}}
+</table>{{end}}
+{{if .Jobs}}<h3>TrueNAS jobs in the range</h3>
+<table><tr><th>Started</th><th>Ended</th><th>Job</th><th>Method</th><th>State</th></tr>
+{{range .Jobs}}<tr><td>{{$.T .Start}}</td><td>{{if .End}}{{$.T .End}}{{else}}running{{end}}</td><td>{{if .Heavy}}<strong>{{.Description}}</strong>{{else}}{{.Description}}{{end}}</td><td>{{.Method}}</td><td>{{.State}}</td></tr>{{end}}
+</table>{{end}}
+{{end}}{{end}}
+
 <h2>Module availability</h2>
 <table><tr><th>Module</th><th>Enabled</th><th>Available</th><th>Data in range</th><th>Note</th></tr>
 {{range .R.Modules}}<tr><td>{{.Name}}</td><td>{{yn .Enabled}}</td><td>{{yn .Available}}</td><td>{{yn .HadData}}</td><td class="muted">{{.Reason}} {{.LastError}}</td></tr>{{end}}

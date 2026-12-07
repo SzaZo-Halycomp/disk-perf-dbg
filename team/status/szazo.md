@@ -1,6 +1,6 @@
 # Status: szazo
 
-- **Updated:** 2026-12-07 19:55 on k3s-1
+- **Updated:** 2026-12-07 21:40 on k3s-1
 - **Branch:** wip/szazo/m8-platform
 - **Last session note:** team/sessions/2026-12/2026-12-07-szazo-m5-network.md
 
@@ -10,7 +10,7 @@
 
 ## Next
 
-1. M8: cgroup, zfs, smart, truenas-jobs modules (SPEC §5.1/§5.2), rules R8/R9, R11 SMR + load cycles, report sections; acceptance on TrueNAS (SPEC §11.1).
+1. M8 open: truenas-jobs live test against a real TrueNAS (needs `deploy/dev/truenas.env` with TRUENAS_URL and TRUENAS_API_KEY), R9 scrub scenario there; acceptance on TrueNAS (SPEC §11.1): txg times, SMART of all disks, Firebird container pressure.
 2. M7 reports: weight await values by I/O count when aggregating (a plain mean of 2 s awaits was 14 % off iostat for bursty reads).
 3. Possible M6 follow-ups: fill `incident_id` in event rows written during an incident; lock pending from fb-mon as well (SPEC names fb-mon/fb-locks, only fb-locks triggers now); the incident detail page draws all ~100 charts (a short list first may read better).
 4. Delete the superseded wip/szazo/bootstrap branch (ask first).
@@ -20,6 +20,8 @@
 - nothing
 
 ## Done recently
+
+- M8 (local, not pushed): modules cgroup, zfs, smart, truenas-jobs with fixtures from this host (SMART serials scrubbed); rules R8, R9, R6 cgroup, R11 SMR/load cycles; report NAS section and CSVs. Live on k3s-1: SMART of sda/sdb read, sdc–sdg left in standby; cgroup series for every container incl. fb-dev; `make scenario S=zfsstall` (pool behind 400 ms dm-delay) → R8 85 % with a 63 s txg, recorded as `r8_zfs_stall`. Fixed on the way: R4 blamed fbmon's own 10 s polling connection; a recreated pool's txgs were skipped; R8 missed txgs that finished after the window.
 
 - M7 merged into main (PR #9).
 - M7: rule engine R1–R11 in `internal/report` (ADR 003: central rules), report.html + ai/summary.md/json + CSV + ZIP with `sql_detail: none`, Reports page, verdicts on the incident page, `make scenario`. Acceptance: slow disk → R1 95 %, netem → R5 95 %, lock wait → R2 90 % (names the holder from the conflict error), missing index → R3 85 %, long transaction → R7 55 %; six recorded runs replay in `TestRecordedScenarios`. Privacy grep of a real ZIP: no SQL text, literals or plans. Fixed on the way: R5 fired on ping loss of departed/short-lived clients; R2/R7 named the garbage collector's transaction.

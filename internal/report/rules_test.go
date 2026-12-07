@@ -37,7 +37,20 @@ func (f *fx) baseline() {
 	f.flat("ping", "ping.loss_pct", "%", map[string]string{"ip": "10.0.0.5"}, 0, n, step)
 	f.flat("tcp-stats", "tcp.client_rtt_ms", "ms", map[string]string{"ip": "10.0.0.5"}, 0.5, n, step)
 	f.flat("tcp-stats", "tcp.client_retrans", "", map[string]string{"ip": "10.0.0.5"}, 0, n, step)
+	f.flat("cgroup", "cg.throttled_pct", "%", fbdev, 0, n, step)
+	f.flat("cgroup", "cg.mem_limit_pct", "%", fbdev, 40, n, step)
+	f.flat("zfs", "zfs.txg_sync_max_ms", "ms", tank, 120, n, step)
+	f.flat("disks", "disk.w_s", "/s", sdb, 30, n, step)
+	f.flat("truenas-jobs", "truenas.heavy_jobs_running", "", nil, 0, n, step)
+	f.exec(`INSERT INTO zfs_txg(ts, pool, txg, ndirty, stime_ms) VALUES (?, 'tank', 100, 1048576, 150)`, f.at(300))
+	f.exec(`INSERT INTO smart_snapshot(ts, dev, state, model, smr, load_cycles_h) VALUES (?, 'sdb', 'ok', 'WDC WD40EFRX-68N32N0', 0, 2)`, f.at(1))
 }
+
+var (
+	fbdev = map[string]string{"container": "fb-dev"}
+	tank  = map[string]string{"pool": "tank"}
+	sdb   = map[string]string{"dev": "sdb"}
+)
 
 func TestQuietRangeHasNoTopVerdict(t *testing.T) {
 	f := newFx(t)
@@ -51,8 +64,21 @@ func TestQuietRangeHasNoTopVerdict(t *testing.T) {
 			t.Errorf("%s fired: %s %+v", v.Rule, v.Summary, v.Evidence)
 		}
 	}
-	if v := verdict(res, "R8"); v.Status != StatusNotEvaluated || !strings.Contains(v.Summary, "zfs") {
-		t.Errorf("R8 %+v", v)
+	for _, id := range []string{"R6", "R8", "R9", "R11"} {
+		if v := verdict(res, id); v.Status != StatusNotFired {
+			t.Errorf("%s %+v", id, v)
+		}
+	}
+}
+
+func TestPlatformRulesWithoutTheirModules(t *testing.T) {
+	f := newFx(t)
+	f.flat("host", "psi.full_pct", "%", resIO, 0, 61, 10)
+	res := f.eval(600)
+	for id, mod := range map[string]string{"R8": "zfs", "R9": "truenas-jobs"} {
+		if v := verdict(res, id); v.Status != StatusNotEvaluated || !strings.Contains(v.Summary, mod) {
+			t.Errorf("%s %+v", id, v)
+		}
 	}
 }
 
@@ -151,6 +177,31 @@ func TestR4ClientDelay(t *testing.T) {
 	}
 }
 
+// fbmon's own polling connection pauses for exactly its interval: that is
+// not a slow client.
+func TestR4IgnoresPollers(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	if _, err := f.st.AddMark(f.ctx, store.Mark{TS: f.at(320), Note: "hang", Source: "ui"}); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`INSERT INTO net_stall(ts, client_ip, client_port, server_port, kind, duration_ms) VALUES
+		(?, '192.168.0.1', 58594, 3050, 'client', 9987), (?, '192.168.0.1', 58594, 3050, 'client', 9997)`, f.at(310), f.at(320))
+	v := verdict(f.eval(600), "R4")
+	noted := false
+	for _, ev := range v.Evidence {
+		noted = noted || strings.Contains(ev.Text, "192.168.0.1:58594 every 10.0 s")
+	}
+	if v.Fired() || !noted {
+		t.Fatalf("R4 %+v", v)
+	}
+	// a real client's long pause still counts next to the poller
+	f.exec(`INSERT INTO net_stall(ts, client_ip, client_port, server_port, kind, duration_ms) VALUES (?, '10.0.0.5', 50000, 3050, 'client', 12000)`, f.at(305))
+	if v := verdict(f.eval(600), "R4"); !v.Fired() || !strings.Contains(v.Summary, "12.0 s") {
+		t.Errorf("R4 %+v", v)
+	}
+}
+
 func TestR5Network(t *testing.T) {
 	f := newFx(t)
 	f.baseline()
@@ -233,6 +284,86 @@ func TestR7LongTransaction(t *testing.T) {
 	}
 	if !strings.Contains(v.Summary, "Oldest transaction: 4242") {
 		t.Errorf("summary %q", v.Summary)
+	}
+}
+
+func TestR6ContainerThrottled(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	f.series("cgroup", "cg.throttled_pct", "%", fbdev, 300, 5, 30, 45, 50, 40, 35, 30, 45, 50)
+	v := verdict(f.eval(600), "R6")
+	if !v.Fired() || !strings.Contains(v.Summary, "cg.throttled_pct") {
+		t.Errorf("R6 %+v", v)
+	}
+}
+
+func TestR8ZFSStall(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	f.series("fb-probe", "fbprobe.commit_ms", "ms", nil, 305, 10, 4200, 8100)
+	f.exec(`INSERT INTO zfs_txg(ts, pool, txg, ndirty, stime_ms) VALUES (?, 'tank', 101, 734003200, 7300)`, f.at(318))
+	res := f.eval(600)
+	v := verdict(res, "R8")
+	if !v.Fired() || v.Confidence != 0.85 || topID(res) != "R8" || !strings.Contains(v.Summary, "7.3 s") {
+		t.Fatalf("R8 %+v top %s", v, topID(res))
+	}
+	if !strings.Contains(v.Evidence[0].Text, "700 MiB dirty") {
+		t.Errorf("evidence %q", v.Evidence[0].Text)
+	}
+}
+
+// The long txg finished after the incident: its sync overlapped it.
+func TestR8TxgEndingAfterTheWindow(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	f.series("fb-probe", "fbprobe.commit_ms", "ms", nil, 591, 5, 4200, 8100) // during the sync (587–650 s)
+	f.exec(`INSERT INTO zfs_txg(ts, pool, txg, ndirty, stime_ms) VALUES (?, 'tank', 102, 34000000, 63000)`, f.at(650))
+	v := verdict(f.eval(600), "R8")
+	if !v.Fired() || v.Confidence != 0.85 || !strings.Contains(v.Summary, "63.0 s") {
+		t.Fatalf("R8 %+v", v)
+	}
+}
+
+func TestR8SlowTxgNobodyWaited(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	f.exec(`INSERT INTO zfs_txg(ts, pool, txg, ndirty, stime_ms) VALUES (?, 'tank', 101, 1048576, 9000)`, f.at(318))
+	if v := verdict(f.eval(600), "R8"); v.Fired() || !strings.Contains(v.Summary, "no request") {
+		t.Errorf("R8 %+v", v)
+	}
+}
+
+func TestR9ScrubDuringStall(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	f.series("net-latency", "net.resp_max_ms", "ms", port3050, 305, 10, 4000, 14000)
+	f.exec(`INSERT INTO truenas_job(ts_start, ts_end, job_id, method, description, state, heavy) VALUES
+		(?, NULL, 'pool:tank:scrub:1', 'pool.scan.scrub', 'scrub of pool tank', 'SCANNING', 1),
+		(?, ?, '77', 'disk.sync_all', '', 'SUCCESS', 0)`, f.at(-3600), f.at(100), f.at(101))
+	res := f.eval(600)
+	v := verdict(res, "R9")
+	if !v.Fired() || v.Confidence != 0.6 || !strings.Contains(v.Summary, "scrub of pool tank") || strings.Contains(v.Summary, "sync_all") {
+		t.Fatalf("R9 %+v", v)
+	}
+	if topID(res) != "R9" {
+		t.Errorf("top %s", topID(res))
+	}
+}
+
+func TestR11SMRAndLoadCycles(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	f.exec(`INSERT INTO smart_snapshot(ts, dev, state, model, smr, smr_reason, load_cycles_h) VALUES
+		(?, 'sdb', 'ok', 'WDC WD40EFAX-68JH4N0', 1, 'known SMR model: WD Red (EFAX)', 45)`, f.at(2))
+	f.series("smart", "smart.load_cycles_per_h", "/h", sdb, 2, 3600, 45)
+	res := f.eval(600)
+	v := verdict(res, "R11")
+	if !v.Fired() || v.Confidence != 0.65 || !strings.Contains(v.Summary, "SMR disk(s) sdb took writes") ||
+		!strings.Contains(v.Summary, "load cycles") {
+		t.Fatalf("R11 %+v", v)
+	}
+	if res.Top != nil {
+		t.Errorf("a finding became the top verdict: %+v", *res.Top)
 	}
 }
 

@@ -28,9 +28,12 @@ host:
 modules:
   host:          { enabled: true,  light: 30s, detailed: 5s }
   disks:         { enabled: true,  light: 30s, detailed: 2s, include: "^(sd|nvme|zd)" }
-  cgroup:        { enabled: true,  light: 60s, detailed: 5s }
-  zfs:           { enabled: true,  light: 30s, detailed: 5s }
-  smart:         { enabled: true,  light: 1h,  detailed: 1h }
+  cgroup:        { enabled: true,  light: 60s, detailed: 5s }   # containers: [names] (default: all running)
+  zfs:           { enabled: true,  light: 30s, detailed: 5s }   # slow_txg_ms: 2000 (log threshold)
+  smart:         { enabled: true,  light: 1h,  detailed: 1h }   # devices: [sda, …] (default: all)
+  # url (or the variable named by url_env, default TRUENAS_URL); key from api_key_env.
+  # TLS is verified unless the URL is localhost (TrueNAS's own self-signed
+  # certificate) or tls_verify: false.
   truenas-jobs:  { enabled: false, light: 60s, detailed: 15s, url: "https://localhost", api_key_env: TRUENAS_API_KEY }
   fsync-probe:   { enabled: true,  light: 30s, detailed: 5s, dir: /probe, count: 5 }
   net-latency:   { enabled: true,  interface: auto, ports: [3050, 8100], stall_ms: 1000, client_gap_ms: 5000 }

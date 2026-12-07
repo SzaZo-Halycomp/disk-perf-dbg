@@ -93,7 +93,7 @@
   function cell(c, v) {
     if (v === null || v === undefined) return h("td", {});
     if (c.type === "time") return h("td", {}, fmtTime(v, false));
-    if (c.type === "number") return h("td", { class: "num" }, String(v));
+    if (c.type === "number") return h("td", { class: "num" }, fbmon.fmtNum(v));
     const text = String(v);
     return h("td", {}, text.includes("\n") ? h("pre", { class: "cell-text" }, text) : text);
   }
