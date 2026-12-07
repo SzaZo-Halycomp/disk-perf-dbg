@@ -1,0 +1,12 @@
+// markdownlint-cli2 config. CI runs: markdownlint-cli2 "**/*.md"
+{
+  "config": {
+    "default": true,
+    "MD013": false,                      // line length: prose wraps freely
+    "MD033": false,                      // allow <placeholders> in templates
+    "MD041": false,                      // CLAUDE.md is just "@AGENTS.md"
+    "MD024": { "siblings_only": true },  // repeated headings in CHANGELOG
+    "MD060": false                       // table column alignment
+  },
+  "ignores": ["node_modules/**", ".venv/**", "**/build/**", "**/dist/**", "docs/history/**"]
+}
