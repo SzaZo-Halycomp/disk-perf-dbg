@@ -20,6 +20,7 @@ correlating: network request/response gap + no running statement + no lock wait 
 disk flush latency 150–250 ms. fbmon automates exactly this correlation.
 
 ### Non-goals (for now)
+
 - No login / multi-user (LAN debug tool).
 - No notifications (designed so they can be added later).
 - No packet payload storage — timing and sizes only.
@@ -41,7 +42,7 @@ disk flush latency 150–250 ms. fbmon automates exactly this correlation.
 
 ## 3. Architecture
 
-```
+```text
             ┌──────────────────────── fbmon container ──────────────────────────┐
             │                                                                    │
  browser ──►│  HTTP server ── API ── Web UI (embedded)                           │
@@ -99,18 +100,21 @@ Example defaults are in §8.
 ## 4. Core features
 
 ### 4.1 Runs
+
 - A **run** = a named time range (e.g. "PTS save test after NVMe").
 - The background 24/7 collection is an implicit run named `background`.
 - Start/stop from the UI; starting a run switches all modules to `detailed`.
 - Fields: id, name, notes, started_at, ended_at, profile, keep (bool; kept forever).
 
 ### 4.2 Marks
+
 - Manual timestamps with a note and optional source (PC name).
 - Created from: UI button, `POST /api/marks`, and a **simple GET link**
   `GET /mark?note=hang&pc=reception` (bookmark-able on client PCs; returns a tiny
   "mark saved" page).
 
 ### 4.3 Incidents (automatic hang detection)
+
 An incident opens when any trigger fires:
 
 | Trigger | Default threshold |
@@ -129,6 +133,7 @@ incident window. Incident closes when no trigger fired for 30 s.
 Stored: id, opened_at, closed_at, triggers (JSON), max values, linked run.
 
 ### 4.4 Retention & rollups
+
 - Raw detail: 14 days (configurable).
 - 1-minute rollups (min/avg/max/count per metric): 365 days.
 - Runs with `keep = true` and their raw data: never deleted.
@@ -183,6 +188,7 @@ min/avg/max/p95 latency. Prereq: `probe_dir` mounted read-write. Metrics + event
 ### 5.3 Network group
 
 **net-latency** (sniffer, no payload stored)
+
 - Captures TCP on configured ports (default 3050, 8100) with AF_PACKET
   (`github.com/google/gopacket/afpacket` + layers; verify CGO-free) on a configured
   interface. **Pick one interface** (e.g. the Docker bridge or the host NIC) —
@@ -229,6 +235,7 @@ backup state, creation date. Derived: **gap = Next − OAT**, **tps** = Δnext/�
 
 **fb-mon** — `MON$ATTACHMENTS`, `MON$TRANSACTIONS`, `MON$STATEMENTS`,
 `MON$IO_STATS`, `MON$RECORD_STATS` (per attachment):
+
 - attachments: id, user, role, remote address/process/pid, protocol, auth method,
   charset, connected since, state, system flag;
 - transactions: id, attachment, started, age, isolation, lock timeout, read-only;
@@ -242,12 +249,14 @@ Uses its own attachment; always exclude `CURRENT_CONNECTION`.
 **fb-probe** — synthetic workload in a **separate probe database**
 `<probe_db_path>` (default: `fbmon_probe.fdb` next to the monitored DB, same
 dataset; created automatically if missing; forced writes = same as monitored DB):
+
 - connect time; `SELECT 1 FROM RDB$DATABASE` time;
 - `INSERT` one row + `COMMIT` time (**commit latency**);
 - deletes rows older than 1 h.
 Never touches the application database. Prereq: CREATE DATABASE right (SYSDBA).
 
 **fb-trace** — Firebird trace session, named `fbmon-<instance>`:
+
 - config: `log_connections`, `log_transactions` (**to get COMMIT/ROLLBACK
   durations**), `log_statement_finish`, `log_procedure_finish`,
   `log_trigger_finish`, `log_errors`, `log_warnings`, `print_perf`, `print_plan`,
@@ -277,6 +286,7 @@ bind mount if configured, else `docker exec tail`), parsed into events: ts, host
 message, severity guess. Prereq: mount or docker.sock.
 
 ### 5.5 Later (keep the door open)
+
 - **windows-agent**: small Windows service/exe on client PCs that detects
   "Not responding" of a configured process (e.g. `PTS.exe`, via `IsHungAppWindow`),
   sends marks/incidents, ping and process CPU to `POST /api/agent/...`.
@@ -292,6 +302,7 @@ All timestamps: `INTEGER` epoch ms UTC. Every module table has `ts`, `run_id`
 (nullable), `incident_id` (nullable) and an index on `ts`.
 
 ### 6.1 Generic time series (used by most modules and all charts)
+
 ```sql
 CREATE TABLE metric (
   id      INTEGER PRIMARY KEY,
@@ -315,6 +326,7 @@ CREATE TABLE point_1m (           -- rollups
 ```
 
 ### 6.2 Core tables
+
 ```sql
 CREATE TABLE run (id INTEGER PRIMARY KEY, name TEXT, notes TEXT,
   started_at INTEGER, ended_at INTEGER, profile TEXT, keep INTEGER DEFAULT 0);
@@ -328,6 +340,7 @@ CREATE TABLE report (id INTEGER PRIMARY KEY, created_at INTEGER,
 ```
 
 ### 6.3 Module event tables (examples; each module owns its migrations)
+
 - `fb_statement(ts, att_id, tra_id, user, ip, process, state, duration_ms, sql, plan)`
 - `fb_transaction(ts, tra_id, att_id, user, ip, age_s, isolation, lock_timeout, read_only)`
 - `fb_attachment(ts, att_id, user, ip, process, auth, connected_s, state)`
@@ -345,10 +358,12 @@ CREATE TABLE report (id INTEGER PRIMARY KEY, created_at INTEGER,
 ## 7. Report engine
 
 ### 7.1 Inputs
+
 A time range (run, incident, or custom). Collects every enabled module's
 `ReportSection` and evaluates all registered `Rule`s.
 
 ### 7.2 Rule interface
+
 ```go
 type Rule struct {
     ID, Title  string
@@ -356,10 +371,12 @@ type Rule struct {
     Evaluate   func(ctx, window) (Verdict, Evidence) // confidence 0..1
 }
 ```
+
 Each verdict lists **evidence lines** with module, metric, value, threshold, and
 links to the time window.
 
 ### 7.3 Initial rules
+
 | ID | Verdict | Evidence pattern |
 |---|---|---|
 | R1 | **Disk sync bottleneck** | server response stall ≥ trigger AND (no running statement OR long commit in trace) AND (fsync-probe p95 > 50 ms OR disk f_await > 100 ms OR PSI io full > 10 % OR probe commit slow) |
@@ -388,6 +405,7 @@ data. Setting `report.sql_detail` (config + choice on the "Generate report" form
 | `full` | Raw SQL text and plans as captured. Never parameters. | later |
 
 Rules:
+
 - The **web UI** always shows what is stored locally (full SQL as captured), because
   it stays on the LAN. Only the exported report is reduced.
 - `ai/data/*.csv` exports follow the same level: with `none`, SQL/plan columns are
@@ -401,6 +419,7 @@ Rules:
 - The report header states the privacy level used.
 
 ### 7.5 Outputs
+
 Generated into `/data/reports/<timestamp>-<name>/` and downloadable as a ZIP:
 
 - `report.html` — human-readable, self-contained (inline CSS/charts as SVG),
@@ -557,6 +576,7 @@ services:
 ```
 
 Matching `fbmon.yaml` excerpt:
+
 ```yaml
 firebird:
   container: ix-firebird-504-firebird-504-1
@@ -568,6 +588,7 @@ modules:
   fsync-probe: { enabled: true, dir: /probe }
   fb-probe:    { enabled: true, db_path: /Optopol/fbmon_probe.fdb }
 ```
+
 Modules available: all.
 
 ### 11.2 Generic Linux host — Firebird in Docker, no ZFS
@@ -593,6 +614,7 @@ services:
       - /srv/firebird/db:/probe           # host folder that holds the .fdb files
     restart: unless-stopped
 ```
+
 Modules unavailable: zfs, truenas-jobs, smart (no device access). Everything else works.
 
 ### 11.3 Generic Linux host — no Firebird (system bottlenecks only)
@@ -618,11 +640,13 @@ services:
       - /srv/appdata:/probe                             # optional: fsync-probe on the app's disk
     restart: unless-stopped
 ```
+
 ```yaml
 # fbmon.yaml excerpt: no firebird section; set ports of the app you care about
 modules:
   net-latency: { enabled: true, interface: "eth0", ports: [3306, 5432, 443] }
 ```
+
 Modules available: host, disks, cgroup, fsync-probe, net-latency, ping
 (+ zfs if the host has ZFS). fb-* show "not available: no firebird configured".
 
@@ -652,11 +676,13 @@ networks:
   fbnet:
     external: true        # the network the Firebird container is attached to
 ```
+
 ```yaml
 firebird:
   host: firebird          # container name on fbnet
   port: 3050
 ```
+
 Modules available: host, disks (no device names), fb-header, fb-mon, fb-probe.
 Unavailable: fb-trace, fb-locks, fb-log, net-latency, tcp-stats, ping, cgroup,
 smart, fsync-probe.
@@ -710,6 +736,7 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on: [firebird]
 ```
+
 Network fault scenario (`make scenario S=netdelay`) runs on the host:
 `tc qdisc add dev lo root netem delay 500ms` (and removes it afterwards).
 
@@ -725,11 +752,13 @@ scp fbmon.tar.gz root@truenas:/mnt/<pool>/fbmon/
 docker load < /mnt/<pool>/fbmon/fbmon.tar.gz
 # then install the YAML from 11.1 as a Custom App
 ```
+
 (Alternative: push to a private registry or GHCR and reference it in `image:`.)
 
 ## 12. Testing environment (dev)
 
 `docker-compose.dev.yml`:
+
 - `firebird:5` container with a test DB and the same users/settings as production.
 - **load generator** (small Go cmd in `/tools/loadgen`): N clients doing
   insert+commit, selects, long transactions, and a lock-conflict scenario
@@ -745,6 +774,7 @@ docker load < /mnt/<pool>/fbmon/fbmon.tar.gz
   scenario above.
 
 ## 13. Open points to verify during build
+
 - `nakagami/firebirdsql` with Firebird 5: Srp256 + wire encryption, MON$ timestamp
   WITH TIME ZONE types, and whether Services API trace is supported.
 - AF_PACKET capture in host network mode on TrueNAS (interface naming of the Docker

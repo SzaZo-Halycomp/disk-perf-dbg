@@ -26,7 +26,7 @@ around it.
 
 ## Layout
 
-```
+```text
 cmd/fbmon/            main
 internal/core/        config, scheduler, runs, marks, incidents, eventbus, retention
 internal/store/       sqlite, migrations, metric/point API, rollups
