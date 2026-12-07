@@ -266,18 +266,25 @@ Never touches the application database. Prereq: CREATE DATABASE right (SYSDBA).
   `log_trigger_finish`, `log_errors`, `log_warnings`, `print_perf`, `print_plan`,
   `time_threshold` (light 1000 ms / detailed 200 ms), `max_sql_length`,
   database pattern (config).
-- transport: primary = `docker exec <fb-container> fbtracemgr ... -start` with the
-  stdout stream read live through the Docker API (proven to work). Optional later:
-  Services API from the Go driver if supported.
+- transport: the Firebird **Services API** through the Go driver's trace manager,
+  with the configuration passed as a string and the output streamed live (ADR 002).
+  `docker exec fbtracemgr` is not used: fbtracemgr reads its configuration only from
+  a file inside the Firebird container. Parameters are suppressed with
+  `max_arg_count = 0` unless `log_params` is on, and the parser drops them too.
 - parser: splits trace blocks into events: ts, event type, attachment id,
   user:role, client ip, process, transaction id/isolation, duration ms, reads,
   writes, fetches, marks, records, SQL text, params (optional, off by default —
   may contain patient data), plan, error codes/messages. Commits are stored only
   above `commit_threshold_ms` (default 100). Attach/detach events are counted, not
   stored, in light profile.
-- lifecycle: on start, stop stale sessions named `fbmon-*`; stop own session on
-  shutdown; restart automatically if the stream ends.
-- Prereq: docker.sock + container name, SYSDBA.
+- lifecycle: on start, stop a stale session with the own name `fbmon-<instance>`
+  (`instance` from config, default `main`: stable across container re-creation; two
+  fbmon on one server need different names); stop own session on shutdown;
+  restart automatically if the stream ends, and at once with the new threshold
+  when the profile changes. `time_threshold` filters only statement, procedure,
+  function and trigger events: transactions, connections and errors always
+  arrive, so their rates are exact. fbmon's own attachments are dropped.
+- Prereq: Firebird reachable on `host:port`, a user with trace rights (SYSDBA).
 
 **fb-locks** — `docker exec <fb-container> fb_lock_print -d <db> -o`
 (fallback `-a`): header counters (enqs, converts, rejects, blocks, deadlocks,
@@ -287,7 +294,13 @@ Prereq: docker.sock.
 
 **fb-log** — new lines of `firebird.log` (path in container; read via a read-only
 bind mount if configured, else `docker exec tail`), parsed into events: ts, host,
-message, severity guess. Prereq: mount or docker.sock.
+message, severity guess. Reads the last 256 KiB each cycle and continues after the
+end of the previous read (kept in the DB, so a restart neither repeats nor skips);
+the first run imports that window. Log times are the server's local time, read in
+`timezone` (default UTC). Also runs the **firebird.conf watcher** (`cat
+firebird.conf`): each active setting is recorded in `config_change` (first read =
+baseline; later additions, edits and removals are changes). Prereq: mount or
+docker.sock.
 
 ### 5.5 Later (keep the door open)
 
@@ -348,7 +361,9 @@ CREATE TABLE report (id INTEGER PRIMARY KEY, created_at INTEGER,
 - `fb_statement(ts, att_id, tra_id, user, ip, process, state, duration_ms, sql, plan)`
 - `fb_transaction(ts, tra_id, att_id, user, ip, age_s, isolation, lock_timeout, read_only)`
 - `fb_attachment(ts, att_id, user, ip, process, auth, connected_s, state)`
-- `fb_trace_event(ts, event, att_id, tra_id, user, ip, process, duration_ms, reads, writes, fetches, marks, sql, plan, error)`
+- `fb_trace_event(ts, event, failed, att_id, tra_id, user, ip, process, duration_ms, reads, writes, fetches, marks, records, object, sql, plan, params, error)`:
+  an `ERROR AT` block is stored on the failed statement it belongs to
+- `fb_lock_pending(ts, owner_id, owner_type, pid, thread_id, flags, requests, pending)`
 - `fb_lock_dump(ts, incident_id, text)`
 - `fb_log(ts, message, severity)`
 - `net_stall(ts, client_ip, client_port, server_port, kind /*server|client*/, duration_ms, bytes_before, bytes_after)`
@@ -483,9 +498,9 @@ modules:
   fb-header:     { enabled: true,  light: 30s, detailed: 5s }
   fb-mon:        { enabled: true,  light: 30s, detailed: 5s, sql_max_len: 2000 }
   fb-probe:      { enabled: true,  light: 30s, detailed: 5s, db_path: /Optopol/fbmon_probe.fdb }
-  fb-trace:      { enabled: true,  threshold_light_ms: 1000, threshold_detailed_ms: 200, commit_threshold_ms: 100, db_pattern: "%perimeter%", log_params: false }
+  fb-trace:      { enabled: true,  threshold_light_ms: 1000, threshold_detailed_ms: 200, commit_threshold_ms: 100, db_pattern: "%perimeter%", log_params: false, instance: main }
   fb-locks:      { enabled: true,  light: 60s, detailed: 5s }
-  fb-log:        { enabled: true,  light: 60s, detailed: 10s, path: /opt/firebird/firebird.log }
+  fb-log:        { enabled: true,  light: 60s, detailed: 10s, path: /opt/firebird/firebird.log, timezone: UTC }   # optional mount_path: read a bind mount instead of docker exec
 firebird:
   container: ix-firebird-504-firebird-504-1
   host: 127.0.0.1
@@ -524,7 +539,7 @@ Single-page app, dark/light theme, English. Top bar: current profile
    (parameters may contain patient data), stopped on exit.
 4. No packet payloads stored or logged.
 5. Docker socket used only for: list/inspect containers, `exec` of
-   `fbtracemgr`, `fb_lock_print`, `tail`, `cat firebird.conf`. Nothing else.
+   `fb_lock_print`, `tail`, `cat firebird.conf`. Nothing else.
 6. Every module must degrade gracefully (unavailable ≠ crash).
 7. Collection must not hurt the system: per-module time budget; skip a cycle if
    the previous one is still running; log a warning.
@@ -543,7 +558,7 @@ which modules work with the permissions it grants.
 | `pid: host` + `cap SYS_ADMIN, NET_ADMIN` | tcp-stats (enter Firebird container netns) | tcp-stats falls back to `/host/proc/<pid>/net/tcp` (no RTT/retransmits) |
 | `/proc:/host/proc:ro` | host, disks, zfs, tcp-stats fallback | those modules unavailable |
 | `/sys:/host/sys:ro` | disks (device info), cgroup | no device names/models, no cgroup |
-| `docker.sock:ro` | fb-trace, fb-locks, fb-log (exec), cgroup names, tcp-stats PID lookup | those modules unavailable |
+| `docker.sock:ro` | fb-locks, fb-log (exec), firebird.conf watch, cgroup names, tcp-stats PID lookup | those modules unavailable |
 | `cap SYS_RAWIO` + `devices` (or `privileged`) | smart | smart unavailable |
 | `/probe` (rw, same dataset as the DB) | fsync-probe | fsync-probe unavailable |
 | `TRUENAS_API_KEY` | truenas-jobs | truenas-jobs unavailable |
@@ -691,9 +706,10 @@ firebird:
   port: 3050
 ```
 
-Modules available: host, disks (no device names), fb-header, fb-mon, fb-probe.
-Unavailable: fb-trace, fb-locks, fb-log, net-latency, tcp-stats, ping, cgroup,
-smart, fsync-probe.
+Modules available: host, disks (no device names), fb-header, fb-mon, fb-probe,
+fb-trace (Services API, ADR 002).
+Unavailable: fb-locks, fb-log, net-latency, tcp-stats, ping, cgroup, smart,
+fsync-probe.
 
 ### 11.5 Development — Firebird 5 + fbmon + load generator + fault injection
 

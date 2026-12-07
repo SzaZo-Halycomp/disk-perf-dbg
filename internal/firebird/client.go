@@ -208,8 +208,7 @@ func (c *Client) CreateDatabase(ctx context.Context, database string) error {
 
 // SetForcedWrites switches forced writes of database through the services API.
 func (c *Client) SetForcedWrites(database string, on bool) error {
-	mm, err := firebirdsql.NewMaintenanceManager(net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port)),
-		c.cfg.User, c.cfg.Password, firebirdsql.NewServiceManagerOptions())
+	mm, err := firebirdsql.NewMaintenanceManager(c.addr(), c.cfg.User, c.cfg.Password, c.serviceOptions())
 	if err != nil {
 		return fmt.Errorf("services API: %w", err)
 	}

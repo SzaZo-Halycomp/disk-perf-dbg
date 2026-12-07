@@ -85,9 +85,10 @@ func TestLiveCollect(t *testing.T) {
 			t.Errorf("no %s", name)
 		}
 	}
-	// Only fbmon itself is working: its own transactions are not counted.
-	if tps := modtest.Latest(t, env.Store, "fb.tps")["{}"]; tps != 0 {
-		t.Errorf("tps %v on an idle server, want 0", tps)
+	// Only fbmon is working: its own transactions are not counted. (Another
+	// fbmon, such as make test-up, may poll the same server: a few per second.)
+	if tps := modtest.Latest(t, env.Store, "fb.tps")["{}"]; tps > 3 {
+		t.Errorf("tps %v on an idle server, want about 0", tps)
 	}
 	count := func() (n int) {
 		env.Store.DB().QueryRow("SELECT COUNT(*) FROM config_change").Scan(&n)

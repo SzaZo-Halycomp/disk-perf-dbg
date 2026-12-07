@@ -79,6 +79,17 @@ type ModuleEnv struct {
 	Clock  Clock
 	Logger *slog.Logger
 	Bus    *Bus
+	// Profile returns the current profile; streaming modules poll it to
+	// follow profile switches. Nil in tests that do not need it.
+	Profile func() Profile
+}
+
+// CurrentProfile returns env.Profile(), or ProfileLight when it is not set.
+func (e ModuleEnv) CurrentProfile() Profile {
+	if e.Profile == nil {
+		return ProfileLight
+	}
+	return e.Profile()
 }
 
 // TimeRange is a closed range of UTC epoch milliseconds.

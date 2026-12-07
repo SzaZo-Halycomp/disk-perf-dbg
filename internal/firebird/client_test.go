@@ -120,3 +120,85 @@ func TestSharedPoolUnreachable(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTraceList(t *testing.T) {
+	out := "Session ID: 1\n  name:  fbmon-capture\n  user:  SYSDBA\n  date:  2026-12-07 12:31:46\n  flags: active, admin, trace\n\n" +
+		"Session ID: 4\n  name:  fbmon-k3s-1\n  user:  SYSDBA\n"
+	got := parseTraceList(out)
+	if len(got) != 2 || got[0] != (TraceInfo{1, "fbmon-capture"}) || got[1] != (TraceInfo{4, "fbmon-k3s-1"}) {
+		t.Errorf("%+v", got)
+	}
+}
+
+// TestLiveTrace: start a session, see an own statement in it, stop a
+// leftover session by id.
+func TestLiveTrace(t *testing.T) {
+	c := liveClient(t)
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conf := "database = %test.fdb\n{\n enabled = true\n log_statement_finish = true\n time_threshold = 0\n max_arg_count = 0\n}\n"
+	stale, err := c.StartTrace(ctx, "fbmon-test-stale", conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.StopTrace(ctx, stale.ID()); err != nil {
+		t.Fatalf("stop by id: %v", err)
+	}
+	stale.Close(ctx) // its own stop now fails or is a no-op; the session is gone either way
+	for _, s := range mustList(t, c, ctx) {
+		if s.ID == stale.ID() {
+			t.Fatalf("session %d still listed", s.ID)
+		}
+	}
+
+	tr, err := c.StartTrace(ctx, "fbmon-test-live", conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, s := range mustList(t, c, ctx) {
+		found = found || (s.ID == tr.ID() && s.Name == "fbmon-test-live")
+	}
+	if !found {
+		t.Error("own session not listed")
+	}
+	out := make(chan string, 1024)
+	rctx, rcancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- tr.Read(rctx, out) }()
+	time.Sleep(500 * time.Millisecond)
+	_ = c.ReadOnly(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "SELECT 'fbmon-trace-marker' FROM RDB$DATABASE")
+		return err
+	})
+	var buf strings.Builder
+	timeout := time.After(10 * time.Second)
+	for !strings.Contains(buf.String(), "fbmon-trace-marker") {
+		select {
+		case s := <-out:
+			buf.WriteString(s)
+		case <-timeout:
+			t.Fatalf("marker not seen in %d bytes", buf.Len())
+		}
+	}
+	rcancel()
+	<-done
+	if err := tr.Close(ctx); err != nil {
+		t.Logf("close: %v", err)
+	}
+	for _, s := range mustList(t, c, ctx) {
+		if s.ID == tr.ID() {
+			t.Errorf("session %d still running after Close", s.ID)
+		}
+	}
+}
+
+func mustList(t *testing.T, c *Client, ctx context.Context) []TraceInfo {
+	t.Helper()
+	l, err := c.ListTraces(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
