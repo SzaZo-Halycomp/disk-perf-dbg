@@ -1,6 +1,7 @@
 package web
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +19,7 @@ import (
 
 	"fbmon/internal/core"
 	"fbmon/internal/modules/demo"
+	"fbmon/internal/report"
 	"fbmon/internal/store"
 )
 
@@ -61,8 +64,11 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	detDone := make(chan struct{})
 	go func() { det.Run(dctx); close(detDone) }()
 	t.Cleanup(func() { stopDet(); <-detDone })
-	srv := New("127.0.0.1:0", Deps{Store: st, Manager: mgr, Runs: runs, Incidents: det, Clock: core.SystemClock,
-		Log: log, Static: static, Version: "test"})
+	eng := report.NewEngine(st, cfg, core.SystemClock, log)
+	reports := &ReportDeps{Builder: report.NewBuilder(st, cfg, core.SystemClock, eng), Engine: eng,
+		Dir: filepath.Join(t.TempDir(), "reports")}
+	srv := New("127.0.0.1:0", Deps{Store: st, Manager: mgr, Runs: runs, Incidents: det, Reports: reports,
+		Clock: core.SystemClock, Log: log, Static: static, Version: "test"})
 	return &apiEnv{t: t, srv: srv, st: st, mgr: mgr}
 }
 
@@ -274,4 +280,61 @@ func TestIncidentsAPI(t *testing.T) {
 	}
 	e.do("GET", "/api/incidents/999", "", http.StatusNotFound, nil)
 	e.do("GET", "/api/incidents/x", "", http.StatusBadRequest, nil)
+}
+
+func TestReportsAPI(t *testing.T) {
+	e := newAPIEnv(t)
+	time.Sleep(20 * time.Millisecond) // the detector has subscribed
+	var m store.Mark
+	e.do("POST", "/api/marks", `{"note":"hang at reception"}`, http.StatusCreated, &m)
+	var st statusResponse
+	for i := 0; st.Incident == nil && i < 100; i++ {
+		time.Sleep(20 * time.Millisecond)
+		e.do("GET", "/api/status", "", http.StatusOK, &st)
+	}
+	if st.Incident == nil {
+		t.Fatal("no incident from the hang mark")
+	}
+	var win report.Window
+	e.do("GET", fmt.Sprintf("/api/incidents/%d/verdicts", st.Incident.ID), "", http.StatusOK, &win)
+	if len(win.Verdicts) != len(report.Rules) {
+		t.Errorf("verdicts %+v", win)
+	}
+
+	var rep store.Report
+	e.do("POST", "/api/reports", fmt.Sprintf(`{"scope":"incident","incident_id":%d,"anonymize":true}`, st.Incident.ID), http.StatusCreated, &rep)
+	if rep.ID == 0 || rep.Scope != "incident" || !rep.Anonymized || rep.Name != fmt.Sprintf("incident-%d", st.Incident.ID) {
+		t.Fatalf("report %+v", rep)
+	}
+	now := time.Now().UnixMilli()
+	e.do("POST", "/api/reports", fmt.Sprintf(`{"scope":"range","from":%d,"to":%d,"name":"my range"}`, now-60000, now), http.StatusCreated, nil)
+	e.do("POST", "/api/reports", `{"scope":"range","from":5,"to":1}`, http.StatusBadRequest, nil)
+	e.do("POST", "/api/reports", `{"scope":"run","run_id":999}`, http.StatusNotFound, nil)
+	var list []store.Report
+	e.do("GET", "/api/reports", "", http.StatusOK, &list)
+	if len(list) != 2 || list[0].Name != "my range" {
+		t.Fatalf("list %+v", list)
+	}
+
+	rec := httptest.NewRecorder()
+	e.srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", fmt.Sprintf("/api/reports/%d/html", rep.ID), nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "sql_detail: none") ||
+		!strings.Contains(rec.Header().Get("Content-Security-Policy"), "default-src 'none'") {
+		t.Errorf("html %d %.200s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	e.srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", fmt.Sprintf("/api/reports/%d/zip", rep.ID), nil))
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("zip %d %v", rec.Code, err)
+	}
+	names := map[string]bool{}
+	for _, f := range zr.File {
+		names[path.Base(f.Name)] = true
+	}
+	if !names["report.html"] || !names["summary.md"] || !names["summary.json"] || names[report.ClientMapFile] {
+		t.Errorf("zip files %v", names)
+	}
+	e.do("DELETE", fmt.Sprintf("/api/reports/%d", rep.ID), "", http.StatusNoContent, nil)
+	e.do("GET", fmt.Sprintf("/api/reports/%d/zip", rep.ID), "", http.StatusNotFound, nil)
 }

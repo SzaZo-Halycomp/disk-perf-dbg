@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 	_ "time/tzdata" // TZ works in a minimal image too
@@ -18,6 +19,7 @@ import (
 	"fbmon/internal/docker"
 	"fbmon/internal/firebird"
 	"fbmon/internal/modules"
+	"fbmon/internal/report"
 	"fbmon/internal/store"
 	"fbmon/internal/web"
 	webfiles "fbmon/web"
@@ -109,11 +111,17 @@ func run() int {
 	}
 	go detector.Run(ctx)
 
+	// Reports (SPEC §7): written next to the database.
+	engine := report.NewEngine(st, cfg, core.SystemClock, log)
+	reports := &web.ReportDeps{Builder: report.NewBuilder(st, cfg, core.SystemClock, engine), Engine: engine,
+		Dir: filepath.Join(filepath.Dir(cfg.Storage.Path), "reports")}
+
 	srv := web.New(cfg.Server.Listen, web.Deps{
 		Store:     st,
 		Manager:   mgr,
 		Runs:      runs,
 		Incidents: detector,
+		Reports:   reports,
 		Firebird:  fb,
 		Clock:     core.SystemClock,
 		Log:       log,

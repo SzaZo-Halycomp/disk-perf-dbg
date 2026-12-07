@@ -267,11 +267,6 @@ func (m *Module) Stop(ctx context.Context) error {
 }
 
 func (*Module) Collect(context.Context, core.Profile) error { return nil }
-func (*Module) Rules() []core.Rule                          { return nil }
-func (*Module) ReportSection(context.Context, core.TimeRange) (core.Section, error) {
-	return core.Section{}, nil
-}
-
 func (m *Module) run(ctx context.Context) {
 	backoff := time.Second
 	for ctx.Err() == nil {

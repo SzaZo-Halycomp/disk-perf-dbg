@@ -126,13 +126,14 @@ make lint          # go vet + staticcheck
 make test-fb       # Firebird and Docker tests incl. live ones against the dev firebird:5 (fb-dev)
 make test-net      # network modules' live tests (capture, netlink, ICMP) in a privileged container
 make dev-up        # docker compose -f deploy/docker-compose.dev.yml up -d (firebird:5 + fbmon + loadgen)
-make scenario S=slowdisk|netdelay|lockwait|longtx|noindex
+make scenario S=slowdisk|netdelay|lockwait|longtx|noindex   # fault + report, checks the top verdict (needs make test-up)
 make image         # build production image
 ```
 
 ## Done criteria for every change
 
 - `go build`, `go vet`, tests pass.
-- New module: prerequisite check, migration, UI panel/table, report section,
-  at least one rule or an explicit "no rule" note, fixture test.
+- New module: prerequisite check, migration, UI panel/table, its data in the
+  report (`internal/report`, ADR 003), at least one rule using it or an explicit
+  "no rule" note, fixture test.
 - No safety rule (SPEC §10) violated.

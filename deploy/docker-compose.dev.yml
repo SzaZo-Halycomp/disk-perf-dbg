@@ -13,9 +13,8 @@ services:
       FIREBIRD_CONF_WireCrypt: Enabled
     volumes:
       - ./dev/fbdata:/var/lib/firebird/data
-    # slow-disk scenario (make scenario S=slowdisk) recreates this service with:
-    # blkio_config:
-    #   device_write_iops: [{ path: /dev/<disk>, rate: 20 }]
+    # slow-disk scenario (make scenario S=slowdisk) limits this container's writes
+    # through its cgroup io.max (blkio_config is ignored on some Docker hosts).
 
   fbmon:
     build: { context: .., dockerfile: deploy/Dockerfile }

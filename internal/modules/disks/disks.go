@@ -106,11 +106,6 @@ func (m *Module) Start(_ context.Context, env core.ModuleEnv) error {
 }
 
 func (*Module) Stop(context.Context) error { return nil }
-func (*Module) Rules() []core.Rule         { return nil }
-func (*Module) ReportSection(context.Context, core.TimeRange) (core.Section, error) {
-	return core.Section{}, nil
-}
-
 func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	now := m.env.Clock.Now()
 	all, err := readDiskstats(filepath.Join(m.proc, "diskstats"))

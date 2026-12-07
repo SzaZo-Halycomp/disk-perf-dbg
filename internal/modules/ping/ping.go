@@ -126,11 +126,6 @@ func (m *Module) Stop(context.Context) error {
 	return nil
 }
 
-func (*Module) Rules() []core.Rule { return nil }
-func (*Module) ReportSection(context.Context, core.TimeRange) (core.Section, error) {
-	return core.Section{}, nil
-}
-
 // seenSet is one module's latest list of connected clients.
 type seenSet struct {
 	at  time.Time

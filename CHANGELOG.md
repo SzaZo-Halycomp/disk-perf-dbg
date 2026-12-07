@@ -67,6 +67,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   connect or commit step still running past its threshold, and slow steps that
   timed out or failed.
 
+- fbmon M7 reports (SPEC §7): rule engine with verdicts R1–R11 (disk sync, lock
+  wait, slow query, client-side delay, network, CPU/memory pressure, long
+  transaction, event channel, config risk; R8/R9 wait for the platform modules),
+  each with confidence, evidence and a next step. Reports for a run, an incident or
+  a time range: self-contained `report.html` (print to PDF), `ai/summary.md`,
+  `ai/summary.json`, `ai/data/*.csv`, `ai/README.md`, as a ZIP. Privacy level
+  `sql_detail: none`: statements only by kind, object and fingerprint; no SQL text,
+  plans, parameters, lock dumps or MON$ snapshots; optional PC-n client names.
+  Reports page; verdicts and "Generate report" on the incident detail page.
+- `make scenario S=slowdisk|netdelay|lockwait|noindex|longtx`: SPEC §12 fault
+  scenarios against `make test-up`; each checks the report's top verdict. Recorded
+  runs in `testdata/report/` replay in the tests.
+
+### Changed
+
+- Rules and report sections live in `internal/report` instead of the modules; the
+  module interface no longer has `Rules()` and `ReportSection()` (ADR 003).
+
 ### Fixed
 
 - net-latency stores client think-time events only around incidents and marks

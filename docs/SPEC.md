@@ -50,7 +50,7 @@ disk flush latency 150–250 ms. fbmon automates exactly this correlation.
             │   Core: config · scheduler · runs · marks · incidents · retention  │
             │       │            · report engine (rules) · module registry       │
             │       │                                                            │
-            │   Modules (each: prereq check, collect, tables, UI panel, rules)   │
+            │   Modules (each: prereq check, collect, tables, UI panel)          │
             │   host disks cgroup zfs smart truenas-jobs fsync-probe             │
             │   net-latency tcp-stats ping                                       │
             │   fb-mon fb-header fb-probe fb-trace fb-locks fb-log               │
@@ -74,10 +74,12 @@ type Module interface {
     Start(ctx, env ModuleEnv) error     // env: store, config, clock, logger, event bus
     Stop(ctx) error
     Collect(ctx, profile Profile) error // called by scheduler (polling modules)
-    Rules() []Rule                      // verdict rules for the report engine
-    ReportSection(ctx, rng TimeRange) (Section, error)
 }
 ```
+
+Verdict rules and report sections are not module hooks: they live in the report
+engine (`internal/report`), because most verdicts combine several modules
+(ADR 003).
 
 - Streaming modules (net-latency, fb-trace) run their own goroutine from `Start` and
   ignore `Collect`.
@@ -463,8 +465,9 @@ CREATE TABLE report (id INTEGER PRIMARY KEY, created_at INTEGER,
 
 ### 7.1 Inputs
 
-A time range (run, incident, or custom). Collects every enabled module's
-`ReportSection` and evaluates all registered `Rule`s.
+A time range (run, incident, or custom). Reads every module's tables and metrics
+in the range and evaluates all rules (ADR 003: rules and sections live in
+`internal/report`).
 
 ### 7.2 Rule interface
 
@@ -500,7 +503,7 @@ Rules whose modules are disabled report "not evaluated (module X not available)"
 ### 7.4 Privacy level of reports (v1: summary only)
 
 Reports must be shareable (e.g. uploaded for AI analysis) without exposing patient
-data. Setting `report.sql_detail` (config + choice on the "Generate report" form):
+data. Setting `report.sql_detail` (config; the "Generate report" form offers a choice once a second level exists):
 
 | Value | What goes into the report | Status |
 |---|---|---|
@@ -539,6 +542,65 @@ Generated into `/data/reports/<timestamp>-<name>/` and downloadable as a ZIP:
 - `ai/data/*.csv` — raw rows of every module table and metric points in range
   (incident windows ±2 min at full detail; rest as 1-min rollups).
 - `ai/README.md` — what each file contains, column meanings, units.
+
+### 7.6 How the engine works (as built, M7)
+
+- **Windows.** A report evaluates every rule on its whole range and on each incident
+  in it (the incident ± 30 s). Each rule's verdict in the report is the one from the
+  window where it was most sure (an incident wins a tie). An incident report covers
+  the incident ± 2 min, like its detail page.
+- **Verdicts** have a status (fired, not fired, not evaluated), a confidence 0–1, a
+  summary, evidence lines (module, metric, value, threshold, time) and a next-step
+  hint. A rule whose modules wrote no data in the range is "not evaluated (module X
+  not available)"; with some of them missing it runs on the rest and lists them.
+- **Top verdict:** the most confident fired **cause** (R1–R9) of at least 40 %.
+  R10 and R11 are **findings** (risks to fix that do not explain a hang by
+  themselves) and never become the top verdict. Otherwise: "No clear cause found".
+- **Rule details** (thresholds in `internal/report/rules.go`):
+  - R1 needs a symptom (server response or fb-probe commit over its incident trigger,
+    or an application commit in the trace over 1 s) and counts disk signals: fb-probe's
+    own commit slow, trace commits > 1 s, fsync-probe p95 > 50 ms, disk f_await or
+    w_await > 100 ms, PSI io full > 10 %. Lock waits without a slow probe commit lower it.
+  - R2: lock owners waiting (2+ samples is stronger), statements failed on lock
+    conflicts or deadlocks. It names the transaction that held the lock (from the
+    conflict error's "concurrent transaction number") with its client, else the
+    oldest client transaction (R2 and R7 skip the engine's own and read-only
+    read-committed transactions, which hold nothing back).
+  - R3: the slowest traced statements by fingerprint. Many fetches per second (or
+    reads) with a full table scan in the plan is a likely missing index; a slow
+    statement that did little work is a victim (25 %), not a cause.
+  - R4 judges only windows with an incident or a mark (think time is kept only there):
+    a long client think time while the server answered fast.
+  - R5 needs sustained signals (2+ samples): ping RTT > 50 ms, ping loss, TCP RTT
+    > 50 ms, retransmits. One spike (a container starting) is ignored. Ping loss counts
+    only while the client had one TCP connection open across the sample (tcp-stats): a
+    client that left, or an address that short-lived clients reuse, answers no pings.
+    Ping loss alone, with no TCP symptom (slow round trips, retransmits), does not
+    count: ICMP may be filtered or rate-limited, and the application did not suffer.
+  - R6: PSI cpu some p95 > 50 %, PSI memory full p95 > 5 %, steal p95 > 10 %, swap
+    growth > 100 MiB.
+  - R7: oldest transaction > 1 h; or > 10 min while the gap (Next − OAT) grew by
+    1000+; backouts/purges add to it.
+  - R8 and R9 come with the platform modules (M8). R10 compares the clients on the
+    main and event ports of tcp-stats. R11 checks forced writes (SMR disks and load
+    cycles need the smart module, M8).
+- **CSV export with `none`:** `sql` becomes `stmt_kind`, `stmt_object`,
+  `stmt_fingerprint`; `plan` and `params` are dropped; quoted values in errors and log
+  messages become `'?'` and constraint key values `(?)`. The MON$ snapshot tables and
+  the lock dumps are replaced by `mon_transactions_summary.csv` and
+  `mon_statements_summary.csv`. Metrics: `metrics_1m.csv` (per minute for the range)
+  and `metrics_incident_N.csv` (raw points, incident ± 2 min). Times are UTC ISO 8601.
+- **Anonymization** replaces every client address in all text with PC-1, PC-2, …
+  (numbered in address order); the mapping is `client-map.local.json` in the report
+  directory and never in the ZIP.
+- **API:** `POST /api/reports` `{scope: run|incident|range, run_id, incident_id,
+  from, to, name, anonymize}` builds a report (one at a time); `GET /api/reports`,
+  `GET /api/reports/{id}/html`, `GET /api/reports/{id}/zip`, `DELETE
+  /api/reports/{id}`; `GET /api/incidents/{id}/verdicts` evaluates one incident for
+  its detail page. Reports are written to `reports/` next to the database.
+- **Tests:** each rule has a unit test on synthetic data, and each fault scenario of
+  §12 is recorded from the test environment into `testdata/report/*.json.gz` with the
+  top verdict it must give (`TestRecordedScenarios`; recording: `TestRecordFixture`).
 
 ## 8. Configuration (`/config/fbmon.yaml`)
 
@@ -607,9 +669,9 @@ Single-page app, dark/light theme, English. Top bar: current profile
 | **Timeline** | Time-range picker (last 15 m / 1 h / 24 h / run / custom). Stacked uPlot charts with shared cursor: response time, probe commit/fsync, disk f_await/util per device, PSI, tps & gap, lock rates, network RTT/retrans. Marks and incidents drawn as vertical lines/bands; click → detail drawer. Chart set configurable. |
 | **Events** | Tabs: incidents · marks · slow statements · trace events · transactions · attachments · network stalls · TCP connections · ZFS txg · SMART · TrueNAS jobs · firebird.log · config changes. Tabulator tables: global search, column filters, sort, column chooser, CSV export, "show on timeline". |
 | **Incidents** | List of incidents in a range (open ones marked), each linking to its detail page. The top bar shows the open incident. |
-| **Incident detail** | Everything ±2 min around one incident: triggers, every module's event rows (MON$ snapshots, lock dump, stalls, trace, …) and every metric chart with the incident shaded. Verdicts and the "Generate report" button come with the report engine (M7). |
+| **Incident detail** | Everything ±2 min around one incident: triggers, every module's event rows (MON$ snapshots, lock dump, stalls, trace, …) and every metric chart with the incident shaded. The rule engine's verdict with its evidence, and a "Generate report" button. |
 | **Runs** | List, start/stop, rename, notes, keep flag, compare two runs (side-by-side percentiles). |
-| **Reports** | Generate for run/incident/range; list; open HTML; download ZIP. |
+| **Reports** | Generate for run/incident/range (optional name, anonymize clients); list with the top verdict; open HTML; download ZIP; delete. |
 | **Modules** | Each module: enabled toggle, available/unavailable + reason, last collect time, last error, intervals. Changes saved to YAML and applied live. |
 | **Settings** | Thresholds, retention, Firebird connection test button, Docker test button. |
 | **/mark** | Minimal page for bookmarks on client PCs. |

@@ -33,4 +33,11 @@ var coreMigrations = []string{
 		available INTEGER, reason TEXT, last_ok INTEGER, last_error TEXT)`,
 	`CREATE TABLE report (id INTEGER PRIMARY KEY, created_at INTEGER,
 		range_from INTEGER, range_to INTEGER, run_id INTEGER, path TEXT, verdicts TEXT)`,
+	// M7: what the report covers and how it was made.
+	`ALTER TABLE report ADD COLUMN name TEXT`,
+	`ALTER TABLE report ADD COLUMN scope TEXT`,
+	`ALTER TABLE report ADD COLUMN incident_id INTEGER`,
+	`ALTER TABLE report ADD COLUMN sql_detail TEXT`,
+	`ALTER TABLE report ADD COLUMN anonymized INTEGER`,
+	`ALTER TABLE report ADD COLUMN top_verdict TEXT`,
 }

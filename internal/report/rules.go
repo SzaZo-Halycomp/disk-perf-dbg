@@ -1,0 +1,848 @@
+package report
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"fbmon/internal/core"
+	"fbmon/internal/store"
+)
+
+// Verdict kinds: a cause explains a hang and competes for the top verdict;
+// a finding is a risk worth fixing that does not explain one by itself.
+const (
+	KindCause   = "cause"
+	KindFinding = "finding"
+)
+
+// Verdict states.
+const (
+	StatusFired        = "fired"
+	StatusNotFired     = "not fired"
+	StatusNotEvaluated = "not evaluated"
+)
+
+// Evidence is one line behind a verdict (SPEC §7.2).
+type Evidence struct {
+	Module    string  `json:"module"`
+	Metric    string  `json:"metric"`
+	Value     float64 `json:"value"`
+	Unit      string  `json:"unit,omitempty"`
+	Threshold float64 `json:"threshold,omitempty"`
+	Hit       bool    `json:"hit"`
+	TS        int64   `json:"ts,omitempty"` // when the value was seen
+	Text      string  `json:"text"`
+}
+
+// Verdict is a rule's answer for one window.
+type Verdict struct {
+	Rule       string     `json:"rule"`
+	Title      string     `json:"title"`
+	Kind       string     `json:"kind"`
+	Status     string     `json:"status"`
+	Confidence float64    `json:"confidence"` // 0..1
+	Summary    string     `json:"summary"`
+	Hint       string     `json:"hint,omitempty"`
+	Evidence   []Evidence `json:"evidence"`
+	Missing    []string   `json:"missing_modules,omitempty"`
+	From       int64      `json:"from"`
+	To         int64      `json:"to"`
+	Window     string     `json:"window"` // "range" or "incident N"
+}
+
+// Fired reports whether the verdict applies.
+func (v Verdict) Fired() bool { return v.Status == StatusFired }
+
+// Rule is one verdict rule (SPEC §7.3, ADR 003).
+type Rule struct {
+	ID      string
+	Title   string
+	Kind    string
+	Modules []string // the data it reads; none available → not evaluated
+	Eval    func(e *Env) Verdict
+}
+
+// Env is what a rule reads: one window of stored data.
+type Env struct {
+	ctx      context.Context
+	Data     *Data
+	From, To int64
+	Th       core.Thresholds
+	// ClientGapMs is net-latency's client_gap_ms; Ports are tcp-stats' ports
+	// (main port first, then the event port).
+	ClientGapMs float64
+	Ports       []uint16
+	Avail       map[string]bool
+	Marks       []store.Mark
+	Incident    *store.Incident
+	Log         func(error)
+
+	cache map[string][]Series
+}
+
+// S returns metric name's series in the window (cached).
+func (e *Env) S(name string) []Series {
+	if ss, ok := e.cache[name]; ok {
+		return ss
+	}
+	ss, err := e.Data.Series(e.ctx, name, e.From, e.To)
+	if err != nil && e.Log != nil {
+		e.Log(err)
+	}
+	if e.cache == nil {
+		e.cache = map[string][]Series{}
+	}
+	e.cache[name] = ss
+	return ss
+}
+
+// rows runs q when table exists.
+func (e *Env) rows(table, q string, args ...any) []map[string]any {
+	if !e.Data.Has(table) {
+		return nil
+	}
+	r, err := e.Data.Rows(e.ctx, q, args...)
+	if err != nil && e.Log != nil {
+		e.Log(fmt.Errorf("%s: %w", table, err))
+	}
+	return r
+}
+
+// agg is how a metric is summed up over the window.
+type agg int
+
+const (
+	aggMax agg = iota
+	aggP95
+	aggGrowth // last − first
+)
+
+func (a agg) String() string {
+	switch a {
+	case aggP95:
+		return "p95"
+	case aggGrowth:
+		return "growth"
+	}
+	return "max"
+}
+
+// metric returns the worst series of name (by agg) among those keep accepts,
+// as Evidence against threshold th. ok is false without data.
+func (e *Env) metric(name string, a agg, th float64, keep func(Series) bool) (Evidence, bool) {
+	var best Evidence
+	found := false
+	for _, s := range e.S(name) {
+		if keep != nil && !keep(s) {
+			continue
+		}
+		var v float64
+		var at int64
+		switch a {
+		case aggMax:
+			v, at = s.Max()
+		case aggP95:
+			v = s.Quantile(0.95)
+			_, at = s.Max()
+		case aggGrowth:
+			v = s.Last() - s.First()
+			at = s.TS[len(s.TS)-1]
+		}
+		if !found || v > best.Value {
+			best = Evidence{Module: s.Module, Metric: name, Value: v, Unit: s.Unit, Threshold: th, TS: at, Hit: v > th}
+			if lab := labelText(s.Labels); lab != "" {
+				best.Metric = name + "{" + lab + "}"
+			}
+			found = true
+		}
+	}
+	if found {
+		best.Text = fmt.Sprintf("%s %s %s %s %s", best.Metric, a, fmtVal(best.Value, best.Unit),
+			map[bool]string{true: ">", false: "≤"}[best.Hit], fmtVal(th, best.Unit))
+		if best.TS != 0 && a == aggMax {
+			best.Text += " at " + fmtClock(best.TS)
+		}
+	}
+	return best, found
+}
+
+func labelText(l map[string]string) string {
+	keys := make([]string, 0, len(l))
+	for k := range l {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+l[k])
+	}
+	return strings.Join(parts, ",")
+}
+
+func fmtVal(v float64, unit string) string {
+	switch {
+	case unit == "ms" && v >= 1000:
+		return fmt.Sprintf("%.1f s", v/1000)
+	case unit == "s" && v >= 3600:
+		return fmt.Sprintf("%.1f h", v/3600)
+	case unit == "s" && v >= 120:
+		return fmt.Sprintf("%.0f min", v/60)
+	}
+	n := fmt.Sprintf("%.0f", v)
+	if math.Abs(v) < 10 && v != math.Trunc(v) {
+		n = fmt.Sprintf("%.2f", v)
+	}
+	if unit == "" {
+		return n
+	}
+	if unit == "%" {
+		return n + " %"
+	}
+	return n + " " + unit
+}
+
+// clockLoc is the zone of the times in rule texts: server.timezone, set by
+// NewEngine.
+var clockLoc atomic.Pointer[time.Location]
+
+func fmtClock(ms int64) string {
+	loc := clockLoc.Load()
+	if loc == nil {
+		loc = time.Local
+	}
+	return time.UnixMilli(ms).In(loc).Format("15:04:05")
+}
+
+// zone returns server.timezone, or the process's zone.
+func zone(cfg *core.Config) *time.Location {
+	if cfg.Server.Timezone != "" {
+		if l, err := time.LoadLocation(cfg.Server.Timezone); err == nil {
+			return l
+		}
+	}
+	return time.Local
+}
+
+// verdict starts a verdict; the engine fills in the rule's identity and
+// the missing modules.
+func (e *Env) verdict() Verdict {
+	return Verdict{Status: StatusNotFired, From: e.From, To: e.To, Evidence: []Evidence{}}
+}
+
+func (v *Verdict) add(ev Evidence, ok bool) bool {
+	if ok {
+		v.Evidence = append(v.Evidence, ev)
+	}
+	return ok && ev.Hit
+}
+
+func (v *Verdict) fire(conf float64, summary string) {
+	v.Status, v.Confidence, v.Summary = StatusFired, math.Round(min(conf, 0.95)*100)/100, summary
+}
+
+func hits(b ...bool) int {
+	n := 0
+	for _, x := range b {
+		if x {
+			n++
+		}
+	}
+	return n
+}
+
+// stall is the worst server response in the window: net-latency's stall
+// events and its per-interval max.
+func (e *Env) stall() (Evidence, bool) {
+	th := float64(e.Th.NetServerResponseMs)
+	ev, ok := e.metric("net.resp_max_ms", aggMax, th, nil)
+	for _, r := range e.rows("net_stall", `SELECT ts, client_ip, duration_ms FROM net_stall
+		WHERE kind = 'server' AND ts BETWEEN ? AND ? ORDER BY duration_ms DESC LIMIT 1`, e.From, e.To) {
+		if d := f64(r["duration_ms"]); !ok || d > ev.Value {
+			ev = Evidence{Module: "net-latency", Metric: "net_stall", Value: d, Unit: "ms", Threshold: th,
+				TS: i64(r["ts"]), Hit: d > th}
+			ev.Text = fmt.Sprintf("server response %s (client %s) %s %s at %s", fmtVal(d, "ms"), txt(r["client_ip"]),
+				map[bool]string{true: ">", false: "≤"}[ev.Hit], fmtVal(th, "ms"), fmtClock(i64(r["ts"])))
+			ok = true
+		}
+	}
+	return ev, ok
+}
+
+// Rules are the verdict rules, R1–R11 (SPEC §7.3).
+var Rules = []Rule{
+	{ID: "R1", Title: "Disk sync bottleneck", Kind: KindCause,
+		Modules: []string{"fsync-probe", "disks", "host", "fb-probe", "net-latency", "fb-trace"}, Eval: ruleDisk},
+	{ID: "R2", Title: "Lock wait", Kind: KindCause, Modules: []string{"fb-locks", "fb-trace", "fb-mon"}, Eval: ruleLock},
+	{ID: "R3", Title: "Slow query", Kind: KindCause, Modules: []string{"fb-trace"}, Eval: ruleSlowQuery},
+	{ID: "R4", Title: "Client-side delay", Kind: KindCause, Modules: []string{"net-latency"}, Eval: ruleClient},
+	{ID: "R5", Title: "Network problem", Kind: KindCause, Modules: []string{"tcp-stats", "ping", "net-latency"}, Eval: ruleNetwork},
+	{ID: "R6", Title: "CPU / memory pressure", Kind: KindCause, Modules: []string{"host"}, Eval: rulePressure},
+	{ID: "R7", Title: "Long-running transaction", Kind: KindCause, Modules: []string{"fb-mon", "fb-header"}, Eval: ruleLongTx},
+	{ID: "R8", Title: "ZFS stall", Kind: KindCause, Modules: []string{"zfs"}, Eval: notBuilt},
+	{ID: "R9", Title: "Background job overlap", Kind: KindCause, Modules: []string{"truenas-jobs"}, Eval: notBuilt},
+	{ID: "R10", Title: "Event channel missing", Kind: KindFinding, Modules: []string{"tcp-stats"}, Eval: ruleEvents},
+	{ID: "R11", Title: "Config risk", Kind: KindFinding, Modules: []string{"fb-header", "smart"}, Eval: ruleConfig},
+}
+
+// Thresholds of the rules that SPEC §7.3 names.
+const (
+	fsyncP95Ms      = 50.0
+	diskAwaitMs     = 100.0
+	psiIOFullPct    = 10.0
+	traceCommitMs   = 1000.0
+	heavyFetchesS   = 20000.0 // fetches per second of a statement that works, not waits
+	heavyReads      = 10000.0
+	pingRTTMs       = 50.0
+	tcpRTTMs        = 50.0
+	psiCPUSomePct   = 50.0
+	psiMemFullPct   = 5.0
+	cpuStealPct     = 10.0
+	swapGrowthMB    = 100.0
+	longTxS         = 3600.0
+	longishTxS      = 600.0
+	gapGrowth       = 1000.0
+	backoutsPerS    = 100.0
+	sustainedPoints = 2
+	// clientSeenMs: how near a TCP sample must be for a client to count as
+	// still connected.
+	clientSeenMs = 15000
+)
+
+func ruleDisk(e *Env) Verdict {
+	v := e.verdict()
+	stall, okStall := e.stall()
+	stalled := v.add(stall, okStall)
+	probe, okProbe := e.metric("fbprobe.commit_ms", aggMax, float64(e.Th.ProbeCommitMs), nil)
+	probeSlow := v.add(probe, okProbe)
+	fs, okFs := e.metric("fsync.p95_ms", aggMax, fsyncP95Ms, nil)
+	fsSlow := v.add(fs, okFs)
+	aw, okAw := e.metric("disk.f_await_ms", aggMax, diskAwaitMs, nil)
+	if w, ok := e.metric("disk.w_await_ms", aggMax, diskAwaitMs, nil); ok && (!okAw || w.Value > aw.Value) {
+		aw, okAw = w, true
+	}
+	awSlow := v.add(aw, okAw)
+	psi, okPsi := e.metric("psi.full_pct", aggMax, psiIOFullPct, func(s Series) bool { return s.Label("resource") == "io" })
+	psiHigh := v.add(psi, okPsi)
+	tc, okTc := e.metric("fbtrace.max_commit_ms", aggMax, traceCommitMs, nil)
+	traceSlow := v.add(tc, okTc)
+
+	symptom := stalled || probeSlow || traceSlow
+	k := hits(probeSlow, fsSlow, awSlow, psiHigh, traceSlow)
+	if !symptom || k == 0 {
+		if !symptom && hits(fsSlow, awSlow, psiHigh) > 0 {
+			v.Summary = "The disk was slow, but no request or commit waited long for it."
+		}
+		return v
+	}
+	conf := 0.45 + 0.15*float64(k)
+	if !probeSlow {
+		// Without the probe's own commit, a long wait may be a lock.
+		if p, ok := e.metric("fblock.pending_owners", aggMax, 0, nil); ok && p.Hit {
+			conf -= 0.2
+		}
+	}
+	var why []string
+	if probeSlow {
+		why = append(why, "fb-probe's own commit took "+fmtVal(probe.Value, "ms"))
+	}
+	if traceSlow {
+		why = append(why, "application commits took up to "+fmtVal(tc.Value, "ms"))
+	}
+	if fsSlow {
+		why = append(why, "fsync p95 "+fmtVal(fs.Value, "ms"))
+	}
+	if awSlow {
+		why = append(why, aw.Metric+" "+fmtVal(aw.Value, "ms"))
+	}
+	if psiHigh {
+		why = append(why, "I/O pressure (PSI full) "+fmtVal(psi.Value, "%"))
+	}
+	v.fire(conf, "Writes waited for the disk to sync: "+strings.Join(why, ", ")+".")
+	v.Hint = "Check the disk or dataset under the database (sync latency, other writers, SMR disks, ZFS sync settings)."
+	return v
+}
+
+func ruleLock(e *Env) Verdict {
+	v := e.verdict()
+	pend, okP := e.metric("fblock.pending_owners", aggMax, 0, nil)
+	pending := v.add(pend, okP)
+	samples := 0
+	for _, s := range e.S("fblock.pending_owners") {
+		samples = max(samples, s.Above(0))
+	}
+	conflicts := 0
+	var conflictMsg string
+	for _, r := range e.rows("fb_trace_event", `SELECT COUNT(*) AS n, MAX(error) AS msg FROM fb_trace_event
+		WHERE ts BETWEEN ? AND ? AND failed = 1 AND (error LIKE '%lock conflict%' OR error LIKE '%deadlock%'
+		OR error LIKE '%update conflicts%')`, e.From, e.To) {
+		conflicts, conflictMsg = int(i64(r["n"])), txt(r["msg"])
+	}
+	if lc, ok := e.metric("fbtrace.lock_conflicts", aggMax, 0, nil); ok {
+		v.add(lc, ok)
+		if lc.Hit && conflicts == 0 {
+			conflicts = int(lc.Value)
+		}
+	}
+	if conflicts > 0 {
+		v.Evidence = append(v.Evidence, Evidence{Module: "fb-trace", Metric: "failed statements (lock conflict)",
+			Value: float64(conflicts), Hit: true, Text: fmt.Sprintf("%d statements failed with a lock conflict: %s",
+				conflicts, SanitizeError(firstLine(conflictMsg)))})
+	}
+	stall, okStall := e.stall()
+	stalled := v.add(stall, okStall)
+	var conf float64
+	switch {
+	case pending && samples >= sustainedPoints:
+		conf = 0.7
+	case pending:
+		conf = 0.5
+	case conflicts > 0:
+		conf = 0.45
+	default:
+		return v
+	}
+	if conflicts > 0 && pending {
+		conf += 0.15
+	}
+	if stalled {
+		conf += 0.05
+	}
+	summary := fmt.Sprintf("Requests waited for locks held by another transaction (%d owner(s) waiting at most, in %d samples).",
+		int(pend.Value), samples)
+	if !pending {
+		summary = fmt.Sprintf("%d statements failed on a lock conflict.", conflicts)
+	}
+	if h := e.holder(); h != "" {
+		summary += " " + h
+	} else if b := e.blocker(); b != "" {
+		summary += " " + b
+	}
+	v.fire(conf, summary)
+	v.Hint = "Find the transaction that holds the lock: keep transactions short, use lock timeouts (WAIT n) instead of WAIT."
+	return v
+}
+
+var reConcurrentTx = regexp.MustCompile(`concurrent transaction number is (\d+)`)
+
+// holder names the transaction that held the lock, from the conflict errors
+// ("concurrent transaction number is N"; the most frequent one), with its
+// client and age from the MON$ snapshots; "" when the errors name none.
+func (e *Env) holder() string {
+	count := map[int64]int{}
+	var best int64
+	for _, r := range e.rows("fb_trace_event", `SELECT error FROM fb_trace_event WHERE ts BETWEEN ? AND ? AND failed = 1
+		AND error LIKE '%concurrent transaction number is%' LIMIT 500`, e.From, e.To) {
+		m := reConcurrentTx.FindStringSubmatch(txt(r["error"]))
+		if m == nil {
+			continue
+		}
+		n, _ := strconv.ParseInt(m[1], 10, 64)
+		count[n]++
+		if count[n] > count[best] {
+			best = n
+		}
+	}
+	if best == 0 {
+		return ""
+	}
+	text := fmt.Sprintf("The lock was held by transaction %d", best)
+	for _, r := range e.rows("fb_transaction", `SELECT ip, MAX(age_s) AS age FROM fb_transaction
+		WHERE tra_id = ? AND ts BETWEEN ? AND ?`, best, e.From-IncidentPad.Milliseconds(), e.To) {
+		var parts []string
+		if ip := txt(r["ip"]); ip != "" {
+			parts = append(parts, "client "+ip)
+		}
+		if age := f64(r["age"]); age > 0 {
+			parts = append(parts, "open at least "+fmtVal(age, "s"))
+		}
+		if len(parts) > 0 {
+			text += " (" + strings.Join(parts, ", ") + ")"
+		}
+	}
+	return text + "."
+}
+
+// blocker names the oldest transaction in the window and its client.
+func (e *Env) blocker() string {
+	// Read-only read-committed transactions (and the engine's own, like the
+	// garbage collector's) do not hold back garbage collection.
+	for _, r := range e.rows("fb_transaction", `SELECT tra_id, ip, MAX(age_s) AS age FROM fb_transaction
+		WHERE ts BETWEEN ? AND ? AND COALESCE(ip, '') <> ''
+		AND NOT (COALESCE(read_only, 0) = 1 AND COALESCE(isolation, '') LIKE 'read committed%')
+		GROUP BY tra_id ORDER BY age DESC LIMIT 1`, e.From, e.To) {
+		if age := f64(r["age"]); age > 0 {
+			who := ""
+			if ip := txt(r["ip"]); ip != "" {
+				who = ", client " + ip
+			}
+			return fmt.Sprintf("Oldest transaction: %d, %s old%s.", i64(r["tra_id"]), fmtVal(age, "s"), who)
+		}
+	}
+	return ""
+}
+
+func firstLine(s string) string {
+	s, _, _ = strings.Cut(s, "\n")
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return strings.TrimSpace(s)
+}
+
+func ruleSlowQuery(e *Env) Verdict {
+	v := e.verdict()
+	rows := e.rows("fb_trace_event", `SELECT ts, duration_ms, reads, fetches, sql, plan, object, failed FROM fb_trace_event
+		WHERE event = 'statement' AND ts BETWEEN ? AND ? AND duration_ms > 0 ORDER BY duration_ms DESC LIMIT 200`, e.From, e.To)
+	if len(rows) == 0 {
+		return v
+	}
+	type group struct {
+		kind, obj, fp       string
+		n                   int
+		maxMs, fetches, rds float64
+		natural, heavy      bool
+		at                  int64
+	}
+	groups := map[string]*group{}
+	var order []*group
+	for _, r := range rows {
+		sql := txt(r["sql"])
+		fp := Fingerprint(sql)
+		g := groups[fp]
+		if g == nil {
+			g = &group{kind: Kind(sql), obj: Object(sql), fp: fp}
+			if g.obj == "" {
+				g.obj = txt(r["object"])
+			}
+			groups[fp] = g
+			order = append(order, g)
+		}
+		ms := f64(r["duration_ms"])
+		g.n++
+		if ms > g.maxMs {
+			g.maxMs, g.at = ms, i64(r["ts"])
+		}
+		fetches, reads := f64(r["fetches"]), f64(r["reads"])
+		g.fetches, g.rds = max(g.fetches, fetches), max(g.rds, reads)
+		if ms > 0 && (fetches/(ms/1000) >= heavyFetchesS || reads >= heavyReads) {
+			g.heavy = true
+		}
+		if strings.Contains(strings.ToUpper(txt(r["plan"])), "NATURAL") {
+			g.natural = true
+		}
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		if order[i].heavy != order[j].heavy {
+			return order[i].heavy
+		}
+		return order[i].maxMs > order[j].maxMs
+	})
+	g := order[0]
+	name := g.kind
+	if g.obj != "" {
+		name += " " + g.obj
+	}
+	name += " [" + g.fp + "]"
+	for i, o := range order {
+		if i == 5 {
+			break
+		}
+		n := o.kind
+		if o.obj != "" {
+			n += " " + o.obj
+		}
+		v.Evidence = append(v.Evidence, Evidence{Module: "fb-trace", Metric: "statement " + o.fp, Value: o.maxMs, Unit: "ms",
+			TS: o.at, Hit: o.heavy, Text: fmt.Sprintf("%s [%s]: %d× slow, max %s, up to %.0f fetches, %.0f reads%s%s", n, o.fp,
+				o.n, fmtVal(o.maxMs, "ms"), o.fetches, o.rds, map[bool]string{true: ", full table scan", false: ""}[o.natural],
+				map[bool]string{true: "", false: " (mostly waiting, little work)"}[o.heavy])})
+	}
+	switch {
+	case g.heavy && g.natural:
+		v.fire(0.85, fmt.Sprintf("Statement %s ran up to %s reading many rows with a full table scan.", name, fmtVal(g.maxMs, "ms")))
+		v.Hint = "A missing index is likely: check the statement's plan in fbmon's UI (not in this report)."
+	case g.heavy:
+		v.fire(0.65, fmt.Sprintf("Statement %s ran up to %s doing a lot of work (%.0f fetches).", name, fmtVal(g.maxMs, "ms"), g.fetches))
+		v.Hint = "Check the statement's plan and indexes in fbmon's UI."
+	default:
+		v.fire(0.25, fmt.Sprintf("Statement %s took up to %s but did little work: it waited for something else.", name, fmtVal(g.maxMs, "ms")))
+	}
+	return v
+}
+
+func ruleClient(e *Env) Verdict {
+	v := e.verdict()
+	if e.Incident == nil && len(e.Marks) == 0 {
+		v.Status = StatusNotEvaluated
+		v.Summary = "Needs an incident or a mark: think-time is kept only around them."
+		return v
+	}
+	th := e.ClientGapMs
+	gap := Evidence{}
+	ok := false
+	for _, r := range e.rows("net_stall", `SELECT ts, client_ip, duration_ms FROM net_stall
+		WHERE kind = 'client' AND ts BETWEEN ? AND ? ORDER BY duration_ms DESC LIMIT 1`, e.From, e.To) {
+		d := f64(r["duration_ms"])
+		gap = Evidence{Module: "net-latency", Metric: "client think time", Value: d, Unit: "ms", Threshold: th, Hit: d >= th,
+			TS: i64(r["ts"]), Text: fmt.Sprintf("client %s sent nothing for %s after an answer, at %s", txt(r["client_ip"]),
+				fmtVal(d, "ms"), fmtClock(i64(r["ts"])))}
+		ok = true
+	}
+	long := v.add(gap, ok)
+	stall, okStall := e.stall()
+	stalled := v.add(stall, okStall)
+	probe, okProbe := e.metric("fbprobe.commit_ms", aggMax, float64(e.Th.ProbeCommitMs), nil)
+	probeSlow := v.add(probe, okProbe)
+	if !long || stalled || probeSlow {
+		return v
+	}
+	conf := 0.6
+	if okStall && stall.Value < 1000 {
+		conf = 0.7
+	}
+	v.fire(conf, "The server answered fast; the client then sat idle for "+fmtVal(gap.Value, "ms")+": the delay is in the client PC or program.")
+	v.Hint = "Look at the client PC (CPU, antivirus, the program itself), not the server."
+	return v
+}
+
+func ruleNetwork(e *Env) Verdict {
+	v := e.verdict()
+	// connected says whether a client had one TCP connection open across ts
+	// (the same address and port seen before and after it, tcp-stats). A
+	// client that left, or whose address a short-lived client had, answers
+	// no pings, which is not a network problem. Without tcp_conn rows it
+	// falls back to a TCP sample within clientSeenMs; without tcp-stats data
+	// every sample counts.
+	type span struct{ first, last int64 }
+	spans := map[string]map[int64]*span{}
+	for _, r := range e.rows("tcp_conn", `SELECT client_ip, client_port, MIN(ts) AS first, MAX(ts) AS last FROM tcp_conn
+		WHERE ts BETWEEN ? AND ? GROUP BY client_ip, client_port`, e.From-clientSeenMs, e.To+clientSeenMs) {
+		ip := txt(r["client_ip"])
+		if spans[ip] == nil {
+			spans[ip] = map[int64]*span{}
+		}
+		spans[ip][i64(r["client_port"])] = &span{i64(r["first"]), i64(r["last"])}
+	}
+	near := map[string][]int64{}
+	for _, s := range e.S("tcp.client_rtt_ms") {
+		near[s.Label("ip")] = append(near[s.Label("ip")], s.TS...)
+	}
+	connected := func(ip string, ts int64) bool {
+		if len(spans) > 0 {
+			for _, sp := range spans[ip] {
+				if sp.first <= ts && sp.last >= ts {
+					return true
+				}
+			}
+			return false
+		}
+		if len(near) == 0 {
+			return true
+		}
+		for _, t := range near[ip] {
+			if t >= ts-clientSeenMs && t <= ts+clientSeenMs {
+				return true
+			}
+		}
+		return false
+	}
+	sustained := func(name string, th float64, onlyConnected bool) (Evidence, bool) {
+		var best Evidence
+		ok := false
+		for _, s := range e.S(name) {
+			n := 0
+			for i, x := range s.V {
+				if x > th && (!onlyConnected || i >= len(s.TS) || connected(s.Label("ip"), s.TS[i])) {
+					n++
+				}
+			}
+			hits := n
+			if n < sustainedPoints {
+				n = 0 // a single spike is not a network problem
+			}
+			mx, at := s.Max()
+			ev := Evidence{Module: s.Module, Metric: name + "{" + labelText(s.Labels) + "}", Value: mx, Unit: s.Unit,
+				Threshold: th, TS: at, Hit: n > 0,
+				Text: fmt.Sprintf("%s{%s} max %s, over %s in %d of %d samples", name, labelText(s.Labels),
+					fmtVal(mx, s.Unit), fmtVal(th, s.Unit), hits, len(s.V))}
+			if !ok || (ev.Hit && !best.Hit) || (ev.Hit == best.Hit && mx > best.Value) {
+				best, ok = ev, true
+			}
+		}
+		return best, ok
+	}
+	rtt := v.add(sustained("ping.rtt_ms", pingRTTMs, false))
+	loss := v.add(sustained("ping.loss_pct", 0, true))
+	trtt := v.add(sustained("tcp.client_rtt_ms", tcpRTTMs, false))
+	retr := v.add(sustained("tcp.client_retrans", 0, false))
+	nretr := v.add(sustained("net.retrans_s", 0, false))
+	// Ping loss alone (TCP shows no retransmits and no slow round trips)
+	// is filtered or rate-limited ICMP, or a client that comes and goes:
+	// the application's connections did not suffer, so it does not count.
+	if loss && !rtt && !trtt && !retr && !nretr {
+		loss = false
+		v.Evidence = append(v.Evidence, Evidence{Module: "ping", Metric: "ping.loss_pct",
+			Text: "ping loss without any TCP symptom is not counted (ICMP filtered, or clients that come and go)"})
+	}
+	score := 0.3*b2f(rtt) + 0.3*b2f(loss) + 0.2*b2f(trtt) + 0.15*b2f(retr || nretr)
+	if score < 0.3 {
+		return v
+	}
+	var why []string
+	if rtt || trtt {
+		why = append(why, "round trips to the client were slow")
+	}
+	if loss {
+		why = append(why, "pings were lost")
+	}
+	if retr || nretr {
+		why = append(why, "TCP segments were retransmitted")
+	}
+	v.fire(0.25+score, "The network to the client was the problem: "+strings.Join(why, ", ")+".")
+	v.Hint = "Check the client's cable, switch port, Wi-Fi or VPN."
+	return v
+}
+
+func b2f(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func rulePressure(e *Env) Verdict {
+	v := e.verdict()
+	res := func(r string) func(Series) bool { return func(s Series) bool { return s.Label("resource") == r } }
+	cpu := v.add(e.metric("psi.some_pct", aggP95, psiCPUSomePct, res("cpu")))
+	mem := v.add(e.metric("psi.full_pct", aggP95, psiMemFullPct, res("memory")))
+	steal := v.add(e.metric("cpu.steal_pct", aggP95, cpuStealPct, nil))
+	swap := v.add(e.metric("swap.used_mb", aggGrowth, swapGrowthMB, nil))
+	k := hits(cpu, mem, steal, swap)
+	if k == 0 {
+		return v
+	}
+	var why []string
+	for _, ev := range v.Evidence {
+		if ev.Hit {
+			why = append(why, ev.Text)
+		}
+	}
+	v.fire(0.3+0.2*float64(k), "The host was short of CPU or memory: "+strings.Join(why, "; ")+".")
+	v.Hint = "Check what else runs on the host (VMs, apps, scrubs) and the container's CPU and memory limits."
+	return v
+}
+
+func ruleLongTx(e *Env) Verdict {
+	v := e.verdict()
+	age, okAge := e.metric("fb.oldest_tx_age_s", aggMax, longTxS, nil)
+	old := v.add(age, okAge)
+	gap, okGap := e.metric("fb.gap", aggGrowth, gapGrowth, nil)
+	growing := v.add(gap, okGap)
+	bo := v.add(e.metric("fb.backouts_s", aggP95, backoutsPerS, nil))
+	pu := v.add(e.metric("fb.purges_s", aggP95, backoutsPerS, nil))
+	var conf float64
+	switch {
+	case old:
+		conf = 0.75
+	case okAge && age.Value >= longishTxS && growing:
+		conf = 0.55
+	case growing:
+		conf = 0.3
+	default:
+		return v
+	}
+	if growing && old {
+		conf += 0.1
+	}
+	if bo || pu {
+		conf += 0.05
+	}
+	summary := fmt.Sprintf("A transaction stayed open for %s", fmtVal(age.Value, "s"))
+	if growing {
+		summary += fmt.Sprintf(" while the gap (Next − OAT) grew by %.0f", gap.Value)
+	}
+	summary += ": old record versions pile up and every reader pays for them."
+	if b := e.blocker(); b != "" {
+		summary += " " + b
+	}
+	v.fire(conf, summary)
+	v.Hint = "Find the client that keeps the transaction open (often a report or a form left open) and commit it; consider read-committed read-only transactions for readers."
+	return v
+}
+
+// notBuilt is a rule whose module comes with a later milestone (M8).
+func notBuilt(e *Env) Verdict {
+	v := e.verdict()
+	v.Status, v.Summary = StatusNotEvaluated, "The rule comes with the platform modules (M8)."
+	return v
+}
+
+func ruleEvents(e *Env) Verdict {
+	v := e.verdict()
+	if len(e.Ports) < 2 {
+		v.Status = StatusNotEvaluated
+		v.Summary = "tcp-stats watches no event port."
+		return v
+	}
+	mainPort, evPort := e.Ports[0], e.Ports[1]
+	main, events := map[string]bool{}, map[string]bool{}
+	for _, r := range e.rows("tcp_conn", `SELECT DISTINCT client_ip, server_port FROM tcp_conn
+		WHERE ts BETWEEN ? AND ? AND state = 'ESTABLISHED'`, e.From, e.To) {
+		switch uint16(i64(r["server_port"])) {
+		case mainPort:
+			main[txt(r["client_ip"])] = true
+		case evPort:
+			events[txt(r["client_ip"])] = true
+		}
+	}
+	var missing []string
+	for ip := range main {
+		if !events[ip] {
+			missing = append(missing, ip)
+		}
+	}
+	sort.Strings(missing)
+	if len(main) == 0 {
+		return v
+	}
+	v.Evidence = append(v.Evidence, Evidence{Module: "tcp-stats", Metric: "clients without an event connection",
+		Value: float64(len(missing)), Hit: len(missing) > 0,
+		Text: fmt.Sprintf("%d of %d clients on port %d had no connection on port %d: %s", len(missing), len(main),
+			mainPort, evPort, strings.Join(missing, ", "))})
+	if len(missing) == 0 {
+		return v
+	}
+	v.fire(0.5, fmt.Sprintf("%d client(s) connected to port %d without an event channel on port %d.", len(missing), mainPort, evPort))
+	v.Hint = fmt.Sprintf("If the program uses Firebird events, check RemoteAuxPort = %d in firebird.conf and the firewall between client and server. Monitoring tools and scripts need no events.", evPort)
+	return v
+}
+
+func ruleConfig(e *Env) Verdict {
+	v := e.verdict()
+	fw := ""
+	for _, r := range e.rows("config_change", `SELECT new FROM config_change WHERE key = 'forced_writes' AND ts <= ?
+		ORDER BY ts DESC LIMIT 1`, e.To) {
+		fw = strings.ToLower(txt(r["new"]))
+	}
+	if fw == "" {
+		return v
+	}
+	off := fw == "off" || fw == "0" || fw == "false"
+	v.Evidence = append(v.Evidence, Evidence{Module: "fb-header", Metric: "forced_writes", Hit: off,
+		Text: "forced writes: " + fw})
+	if !e.Avail["smart"] { // R11 needs it only for the disk part
+		v.Evidence = append(v.Evidence, Evidence{Module: "smart", Metric: "SMR / load cycles",
+			Text: "SMR disks and load cycles: not evaluated (module smart not available)"})
+	}
+	if off {
+		v.fire(0.7, "Forced writes are off: a power loss or crash can corrupt the database.")
+		v.Hint = "Turn forced writes on (gfix -write sync); fix slow syncs at the disk instead."
+	}
+	return v
+}

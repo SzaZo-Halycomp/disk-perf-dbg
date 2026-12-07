@@ -125,6 +125,9 @@ compose-check:
 	  FB_PASSWORD=x docker compose -f $$f config -q && echo "ok  $$f" || exit 1; \
 	done
 
+# Fault scenarios (SPEC §12) against make test-up: S=slowdisk|netdelay|lockwait|noindex|longtx.
+# Each injects its fault, asks fbmon for a range report and fails when the top
+# verdict is not the expected one. slowdisk and netdelay use sudo.
 scenario:
-	@echo "make scenario S=$(S): fault scenarios arrive with the incident and report milestones (M6, M7)." >&2
-	@exit 1
+	@[ -x deploy/scenarios/$(S).sh ] || { echo "make scenario S=slowdisk|netdelay|lockwait|noindex|longtx" >&2; exit 2; }
+	deploy/scenarios/$(S).sh

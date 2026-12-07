@@ -127,7 +127,8 @@
         h("h1", {}, "Incident #" + in_.id), stateCell(in_), h("span", { class: "spacer" }),
         h("a", { href: "#timeline?" + new URLSearchParams(rng) }, "Timeline"),
         h("a", { href: "#events?" + new URLSearchParams(rng) }, "Events"),
-        h("a", { href: "#incidents" }, "All incidents")),
+        h("a", { href: "#incidents" }, "All incidents"),
+        h("button", { type: "button", class: "primary", onclick: (e) => generateReport(e.target, in_.id) }, "Generate report")),
       h("div", { class: "card" },
         h("p", { class: "summary" }, in_.summary),
         h("p", { class: "muted" }, "Opened " + fmtTime(in_.opened_at) +
@@ -135,10 +136,54 @@
           " · " + duration(in_) + (in_.run_id ? " · run " + in_.run_id : "") +
           " · showing " + fmtTime(rng.from, false) + " – " + fmtTime(rng.to, false) + " (±2 min)"),
         triggersTable(in_)));
+    drawVerdicts(s, in_.id);
     // Charts and tables are drawn once, and again while the incident is open.
     if (s.drawnTo && !s.open && s.drawnTo >= rng.to) return;
     s.drawnTo = rng.to;
     await Promise.all([drawCharts(s, in_, rng), drawEvents(s, rng)]);
+  }
+
+  async function generateReport(btn, id) {
+    btn.disabled = true;
+    btn.textContent = "Generating…";
+    try {
+      const r = await api("POST", "reports", { scope: "incident", incident_id: id });
+      toast("Report ready: " + r.top_verdict);
+      window.open("api/reports/" + r.id + "/html", "_blank", "noopener");
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Generate report";
+    }
+  }
+
+  function evidenceList(v) {
+    return h("ul", { class: "evidence" }, v.evidence.map((e) =>
+      h("li", { class: e.hit ? "hit" : "" }, e.module + ": " + e.text)));
+  }
+
+  // drawVerdicts shows the rule engine's answer for this incident (SPEC §9).
+  async function drawVerdicts(s, id) {
+    let win;
+    try { win = await api("GET", "incidents/" + id + "/verdicts"); } catch (err) {
+      s.verdicts.replaceChildren(h("p", { class: "muted" }, "Verdicts: " + err.message));
+      return;
+    }
+    if (det !== s) return;
+    const fired = win.verdicts.filter((v) => v.status === "fired").sort((a, b) => b.confidence - a.confidence);
+    const pct = (c) => Math.round(c * 100) + " %";
+    const top = win.top;
+    s.verdicts.replaceChildren(h("div", { class: "card" + (top ? " verdict-top" : "") },
+      top ? [h("h2", { style: "margin-top:0" }, "Verdict: " + top.rule + " " + top.title + " ", h("span", { class: "state-bad" }, pct(top.confidence))),
+        h("p", {}, top.summary), evidenceList(top), top.hint ? h("p", { class: "muted" }, "Next step: " + top.hint) : null]
+        : h("p", {}, h("strong", {}, "No clear cause found"), h("span", { class: "muted" }, ": no rule is sure enough yet.")),
+      fired.filter((v) => !top || v.rule !== top.rule).length ? h("details", {},
+        h("summary", {}, "Other verdicts"),
+        fired.filter((v) => !top || v.rule !== top.rule).map((v) => h("div", {},
+          h("p", {}, h("strong", {}, v.rule + " " + v.title + " " + pct(v.confidence)), " " + v.summary), evidenceList(v)))) : null,
+      h("p", { class: "muted", style: "margin-bottom:0" }, "Not evaluated: " +
+        (win.verdicts.filter((v) => v.status === "not evaluated").map((v) => v.rule + " " + v.title).join(", ") || "none") + ".")));
   }
 
   async function drawCharts(s, in_, rng) {
@@ -179,8 +224,8 @@
 
   fbmon.page("incident", {
     mount(root, params) {
-      det = { id: params.get("id"), plots: [], head: h("div"), charts: h("div"), events: h("div") };
-      root.append(det.head, det.events, det.charts);
+      det = { id: params.get("id"), plots: [], head: h("div"), verdicts: h("div"), charts: h("div"), events: h("div") };
+      root.append(det.head, det.verdicts, det.events, det.charts);
       det.timer = setInterval(() => { if (det && det.open) loadDetail(); }, 10000);
       det.onResize = () => {
         if (!det) return;

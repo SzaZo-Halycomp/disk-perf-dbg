@@ -130,10 +130,6 @@ func (m *Module) Start(_ context.Context, env core.ModuleEnv) error {
 }
 
 func (*Module) Stop(context.Context) error { return nil }
-func (*Module) Rules() []core.Rule         { return nil }
-func (*Module) ReportSection(context.Context, core.TimeRange) (core.Section, error) {
-	return core.Section{}, nil
-}
 
 // Dump returns the full lock table (-a), for incidents.
 func (m *Module) Dump(ctx context.Context) (string, error) {

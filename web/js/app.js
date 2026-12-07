@@ -285,7 +285,6 @@ const fbmon = (function () {
 
   page("dashboard", placeholder("Dashboard",
     "Live tiles arrive with the data modules (M2 onward). Use the Timeline for charts and the Mark button when the program hangs."));
-  page("reports", placeholder("Reports", "Reports arrive with milestone M7."));
 
   function boot() {
     wireTopBar();
