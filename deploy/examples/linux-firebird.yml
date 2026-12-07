@@ -1,0 +1,19 @@
+# deploy/examples/linux-firebird.yml
+services:
+  fbmon:
+    image: fbmon:latest
+    container_name: fbmon
+    network_mode: host
+    pid: host
+    cap_add: [NET_RAW, NET_ADMIN, SYS_ADMIN]
+    environment:
+      TZ: Europe/Budapest
+      FB_PASSWORD: ${FB_PASSWORD}
+    volumes:
+      - ./config:/config
+      - ./data:/data
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /srv/firebird/db:/probe           # host folder that holds the .fdb files
+    restart: unless-stopped

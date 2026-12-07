@@ -1,0 +1,161 @@
+// Command fbmon is the system and Firebird bottleneck monitor (docs/SPEC.md).
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+	_ "time/tzdata" // TZ works in a minimal image too
+
+	"fbmon/internal/core"
+	"fbmon/internal/modules"
+	"fbmon/internal/store"
+	"fbmon/internal/web"
+	webfiles "fbmon/web"
+)
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+func main() {
+	os.Exit(run())
+}
+
+func run() int {
+	defaultConfig := "/config/fbmon.yaml"
+	if v := os.Getenv(core.EnvConfig); v != "" {
+		defaultConfig = v
+	}
+	configPath := flag.String("config", defaultConfig, "path of fbmon.yaml (env "+core.EnvConfig+")")
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	healthcheck := flag.Bool("healthcheck", false, "call /api/health of the running instance; exit 0 when healthy (Docker HEALTHCHECK)")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println("fbmon", version)
+		return 0
+	}
+
+	cfg, found, err := core.LoadConfig(*configPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fbmon: config:", err)
+		return 2
+	}
+	if *healthcheck {
+		return checkHealth(cfg.Server.Listen)
+	}
+	log := newLogger(cfg.Server.LogLevel)
+	slog.SetDefault(log)
+	if found {
+		log.Info("config loaded", "path", *configPath)
+	} else {
+		log.Info("no config file, using defaults", "path", *configPath)
+	}
+	log.Info("fbmon starting", "version", version, "listen", cfg.Server.Listen,
+		"db", cfg.Storage.Path, "firebird_configured", cfg.Firebird != nil)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	st, err := store.Open(ctx, cfg.Storage.Path)
+	if err != nil {
+		log.Error("cannot open database", "err", err)
+		return 1
+	}
+	defer st.Close()
+
+	reg := core.NewRegistry()
+	for _, m := range modules.All() {
+		if err := reg.Register(m); err != nil {
+			log.Error("module registry", "err", err)
+			return 1
+		}
+	}
+	bus := core.NewBus()
+	mgr := core.NewManager(reg, st, cfg, bus, core.SystemClock, log)
+	if err := mgr.Start(ctx); err != nil {
+		log.Error("cannot start modules", "err", err)
+		return 1
+	}
+
+	srv := web.New(cfg.Server.Listen, web.Deps{
+		Store:   st,
+		Manager: mgr,
+		Clock:   core.SystemClock,
+		Log:     log,
+		Static:  webfiles.Files,
+		Version: version,
+	})
+	ln, err := srv.Listen()
+	if err != nil {
+		log.Error("cannot listen", "addr", cfg.Server.Listen, "err", err)
+		shutdownModules(mgr)
+		return 1
+	}
+	log.Info("http server listening", "addr", ln.Addr().String())
+
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+
+	code := 0
+	select {
+	case <-ctx.Done():
+		log.Info("shutting down")
+	case err := <-serveErr:
+		log.Error("http server stopped", "err", err)
+		code = 1
+	}
+
+	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil {
+		log.Warn("http shutdown", "err", err)
+	}
+	mgr.Stop(sctx)
+	log.Info("bye")
+	return code
+}
+
+// checkHealth asks the running instance on listen for /api/health.
+func checkHealth(listen string) int {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fbmon: healthcheck:", err)
+		return 1
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get("http://" + net.JoinHostPort(host, port) + "/api/health")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fbmon: healthcheck:", err)
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintln(os.Stderr, "fbmon: healthcheck: status", resp.StatusCode)
+		return 1
+	}
+	return 0
+}
+
+func shutdownModules(mgr *core.Manager) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	mgr.Stop(ctx)
+}
+
+func newLogger(level string) *slog.Logger {
+	var lv slog.Level
+	if err := lv.UnmarshalText([]byte(level)); err != nil {
+		lv = slog.LevelInfo
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lv}))
+}

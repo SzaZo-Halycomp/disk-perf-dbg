@@ -1,0 +1,10 @@
+# fbmon.yaml excerpt for truenas-full.yml (SPEC §11.1)
+firebird:
+  container: ix-firebird-504-firebird-504-1
+  host: 127.0.0.1
+  port: 3050
+  database: /Optopol/perimeter.fdb
+modules:
+  net-latency: { enabled: true, interface: "br-2b3c3d4a8a99", ports: [3050, 8100] }
+  fsync-probe: { enabled: true, dir: /probe }
+  fb-probe:    { enabled: true, db_path: /Optopol/fbmon_probe.fdb }

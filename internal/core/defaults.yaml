@@ -1,0 +1,44 @@
+# Built-in defaults (SPEC §8). The firebird section is left out on purpose:
+# Firebird counts as configured only when the user's fbmon.yaml has one.
+server:
+  listen: "0.0.0.0:8080"
+  timezone: "Europe/Budapest"
+  log_level: info               # debug | info | warn | error
+storage:
+  path: /data/fbmon.db
+  raw_retention_days: 14
+  rollup_retention_days: 365
+report:
+  sql_detail: none            # none (v1) | normalized | full (later)
+  anonymize_clients: false    # true = IPs shown as PC-1, PC-2 ...
+incidents:
+  burst_minutes: 10
+  mark_keyword: hang
+  thresholds:
+    net_server_response_ms: 3000
+    probe_commit_ms: 2000
+    probe_connect_ms: 2000
+    fsync_ms: 500
+    statement_running_s: 10
+docker:
+  socket: /var/run/docker.sock
+host:
+  proc: /host/proc
+  sys: /host/sys
+modules:
+  host:          { enabled: true,  light: 30s, detailed: 5s }
+  disks:         { enabled: true,  light: 30s, detailed: 2s, include: "^(sd|nvme|zd)" }
+  cgroup:        { enabled: true,  light: 60s, detailed: 5s }
+  zfs:           { enabled: true,  light: 30s, detailed: 5s }
+  smart:         { enabled: true,  light: 1h,  detailed: 1h }
+  truenas-jobs:  { enabled: false, light: 60s, detailed: 15s, url: "https://localhost", api_key_env: TRUENAS_API_KEY }
+  fsync-probe:   { enabled: true,  light: 30s, detailed: 5s, dir: /probe, count: 5 }
+  net-latency:   { enabled: true,  interface: "br-xxxx", ports: [3050, 8100], stall_ms: 1000, client_gap_ms: 5000 }
+  tcp-stats:     { enabled: true,  light: 30s, detailed: 5s }
+  ping:          { enabled: true,  light: 30s, detailed: 5s, targets: [], auto_clients: true }
+  fb-header:     { enabled: true,  light: 30s, detailed: 5s }
+  fb-mon:        { enabled: true,  light: 30s, detailed: 5s, sql_max_len: 2000 }
+  fb-probe:      { enabled: true,  light: 30s, detailed: 5s, db_path: /Optopol/fbmon_probe.fdb }
+  fb-trace:      { enabled: true,  threshold_light_ms: 1000, threshold_detailed_ms: 200, commit_threshold_ms: 100, db_pattern: "%perimeter%", log_params: false }
+  fb-locks:      { enabled: true,  light: 60s, detailed: 5s }
+  fb-log:        { enabled: true,  light: 60s, detailed: 10s, path: /opt/firebird/firebird.log }

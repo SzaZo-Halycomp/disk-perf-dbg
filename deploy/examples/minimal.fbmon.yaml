@@ -1,0 +1,4 @@
+# fbmon.yaml excerpt for minimal.yml (SPEC §11.4)
+firebird:
+  host: firebird          # container name on fbnet
+  port: 3050

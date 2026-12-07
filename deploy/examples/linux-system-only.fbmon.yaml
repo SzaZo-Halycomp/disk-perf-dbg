@@ -1,0 +1,3 @@
+# fbmon.yaml excerpt: no firebird section; set ports of the app you care about
+modules:
+  net-latency: { enabled: true, interface: "eth0", ports: [3306, 5432, 443] }

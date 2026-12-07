@@ -31,3 +31,10 @@ __pycache__/
 build/
 dist/
 .pio/
+
+# fbmon
+/bin/
+deploy/dev/
+*.db
+*.db-shm
+*.db-wal

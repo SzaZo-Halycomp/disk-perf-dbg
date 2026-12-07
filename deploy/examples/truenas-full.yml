@@ -1,0 +1,28 @@
+# deploy/examples/truenas-full.yml
+services:
+  fbmon:
+    image: fbmon:latest              # built with Claude CLI, pushed to your registry or loaded with docker load
+    container_name: fbmon
+    network_mode: host
+    pid: host
+    cap_add: [NET_RAW, NET_ADMIN, SYS_ADMIN, SYS_RAWIO]
+    devices:                          # for smart; list every disk you want SMART data from
+      - /dev/sda
+      - /dev/sdb
+      - /dev/sdc
+      - /dev/sdd
+      - /dev/nvme0
+      - /dev/nvme1
+    # privileged: true                # simpler alternative to cap_add + devices
+    environment:
+      TZ: Europe/Budapest
+      FB_PASSWORD: masterkey
+      TRUENAS_API_KEY: ""             # optional: Settings → API Keys in TrueNAS
+    volumes:
+      - /mnt/<pool>/fbmon/config:/config
+      - /mnt/<pool>/fbmon/data:/data
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /mnt/.ix-apps/app_mounts/firebird-504/data:/probe   # SAME dataset as the Firebird DB
+    restart: unless-stopped

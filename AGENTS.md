@@ -20,8 +20,8 @@ debug tool for the people who run Firebird apps (for example PTS on TrueNAS SCAL
 | `docs/decisions/` | Project ADRs | Before changing an approach |
 | `team/INDEX.md` | Members, status files, session notes | Before you start or claim work |
 | `setup/` | `bootstrap.sh`, git hooks | Setting up a machine |
-| `cmd/`, `internal/`, `web/` | Go service and embedded UI (planned, see `docs/CLAUDE.md`) | Working on fbmon |
-| `deploy/`, `tools/`, `testdata/` | Dockerfile and compose files, loadgen, fixtures (planned) | Building, deploying, testing |
+| `cmd/`, `internal/`, `web/` | Go service and embedded UI (layout: `docs/CLAUDE.md`) | Working on fbmon |
+| `deploy/` | Dockerfile, example config, compose files (SPEC §11) | Building, deploying |
 
 ## Who am I?
 
@@ -49,9 +49,9 @@ debug tool for the people who run Firebird apps (for example PTS on TrueNAS SCAL
 
 ## Build and test
 
-Go, `CGO_ENABLED=0`. Full list and done criteria: `docs/CLAUDE.md` ("Testing commands").
+Go 1.27, `CGO_ENABLED=0`. Without local Go, `make` runs Go in Docker. Full list and done criteria: `docs/CLAUDE.md` ("Testing commands").
 
 - `make test` runs `go test ./...`, and `make lint` runs `go vet` and staticcheck.
-- `make dev-up` starts the dev stack (firebird:5, fbmon, loadgen).
+- `make dev-up` starts the dev stack (firebird:5, fbmon). `make compose-check` validates the compose files.
 - `make image` builds the production image. Deploying to TrueNAS: `docs/SPEC.md` §11.6.
 - `.github/scripts/check-index.sh` runs the docs index check, the same one CI runs.

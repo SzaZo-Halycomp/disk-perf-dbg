@@ -1,0 +1,45 @@
+# deploy/docker-compose.dev.yml
+services:
+  firebird:
+    image: firebirdsql/firebird:5
+    container_name: fb-dev
+    ports: ["3050:3050", "8100:8100"]
+    environment:
+      FIREBIRD_ROOT_PASSWORD: masterkey
+      FIREBIRD_DATABASE: test.fdb
+      FIREBIRD_CONF_RemoteAuxPort: 8100
+      FIREBIRD_CONF_AuthServer: Srp256, Srp, Legacy_Auth
+      FIREBIRD_CONF_UserManager: Srp, Legacy_UserManager
+      FIREBIRD_CONF_WireCrypt: Enabled
+    volumes:
+      - ./dev/fbdata:/var/lib/firebird/data
+    # slow-disk scenario (make scenario S=slowdisk) recreates this service with:
+    # blkio_config:
+    #   device_write_iops: [{ path: /dev/<disk>, rate: 20 }]
+
+  fbmon:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    container_name: fbmon-dev
+    network_mode: host
+    pid: host
+    cap_add: [NET_RAW, NET_ADMIN, SYS_ADMIN]
+    environment:
+      TZ: Europe/Budapest
+      FB_PASSWORD: masterkey
+    volumes:
+      - ./dev/config:/config
+      - ./dev/data:/data
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./dev/fbdata:/probe
+    depends_on: [firebird]
+
+  loadgen:
+    build: { context: .., dockerfile: tools/loadgen/Dockerfile }
+    environment:
+      FB_DSN: SYSDBA:masterkey@host.docker.internal:3050//var/lib/firebird/data/test.fdb
+      SCENARIO: normal         # normal | lockwait | longtx | noindex
+      CLIENTS: 4
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: [firebird]

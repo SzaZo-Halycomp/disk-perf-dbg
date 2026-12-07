@@ -1,0 +1,9 @@
+.git
+.github
+.claude
+team
+docs
+setup
+deploy/dev
+*.db
+*.db-*
