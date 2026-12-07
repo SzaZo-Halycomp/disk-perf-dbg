@@ -147,12 +147,13 @@ func (m *Manager) bringUp(ctx context.Context, mod Module) {
 	}
 
 	env := ModuleEnv{
-		Store:  m.store,
-		Config: mc,
-		Global: m.cfg,
-		Clock:  m.clock,
-		Logger: log,
-		Bus:    m.bus,
+		Profile: m.sched.Profile,
+		Store:   m.store,
+		Config:  mc,
+		Global:  m.cfg,
+		Clock:   m.clock,
+		Logger:  log,
+		Bus:     m.bus,
 	}
 	// Start gets the long-lived context: streaming modules keep using it.
 	m.mu.Lock()

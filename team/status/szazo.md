@@ -1,16 +1,16 @@
 # Status: szazo
 
-- **Updated:** 2026-12-07 13:29 on k3s-1
-- **Branch:** wip/szazo/m3-firebird-polling
+- **Updated:** 2026-12-07 13:55 on k3s-1
+- **Branch:** wip/szazo/m4-firebird-docker
 - **Last session note:** none
 
 ## Now (claimed)
 
-- m3-firebird-polling: fbmon milestone M3 (fb-header, fb-mon, fb-probe, Firebird connection test)
+- m4-firebird-docker: fbmon milestone M4 (docker client, fb-trace, fb-locks, fb-log, config watcher)
 
 ## Next
 
-1. Get M3 reviewed (PR from wip/szazo/m3-firebird-polling); confirm the second throttle run shows probe commit/connect as values (lower bounds) instead of gaps.
+1. Get M4 reviewed (PR from wip/szazo/m4-firebird-docker).
 2. M7 reports: weight await values by I/O count when aggregating (a plain mean of 2 s awaits was 14 % off iostat for bursty reads).
 3. Slow-disk scenario (M6/M7): Docker 26 on k3s-1 ignores `--device-write-iops` / `blkio_config`; writing the container's cgroup `io.max` works.
 4. Delete the superseded wip/szazo/bootstrap branch (ask first).
@@ -21,6 +21,8 @@
 
 ## Done recently
 
+- M4: docker client, fb-trace (Services API, ADR 002), fb-locks, fb-log + firebird.conf watcher. Parser tests on real fb5 trace/lock/log captures (testdata/firebird). Lock-conflict scenario (isql, no loadgen yet): pending_owners 1 for 14 s, failed UPDATE stored with its 14.9 s wait and error.
+- M3 merged into main (PR #5).
 - M3: fb-header, fb-mon, fb-probe, Settings connection test. Live tests against firebird:5 pass (Srp256, ChaCha64 wire crypt). Under io.max wiops=2: tps 34 → 0.3, writes/s 160 → 0, gap grows with a held snapshot; the probe timed out at the 2 s budget, so it now has its own 30 s limit and keeps the elapsed time.
 - M2 merged into main (PR #4).
 - M2: host, disks, fsync-probe. Within 10 % of iostat -x and PSI totals; fsync 3 ms → 518 ms under io.max wiops=2.

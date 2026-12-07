@@ -39,7 +39,7 @@ modules:
   fb-header:     { enabled: true,  light: 30s, detailed: 5s }
   fb-mon:        { enabled: true,  light: 30s, detailed: 5s, sql_max_len: 2000 }
   fb-probe:      { enabled: true,  light: 30s, detailed: 5s, db_path: /Optopol/fbmon_probe.fdb }
-  fb-trace:      { enabled: true,  threshold_light_ms: 1000, threshold_detailed_ms: 200, commit_threshold_ms: 100, db_pattern: "%perimeter%", log_params: false }
+  fb-trace:      { enabled: true,  threshold_light_ms: 1000, threshold_detailed_ms: 200, commit_threshold_ms: 100, db_pattern: "%perimeter%", log_params: false, instance: main }
   fb-locks:      { enabled: true,  light: 60s, detailed: 5s }
-  fb-log:        { enabled: true,  light: 60s, detailed: 10s, path: /opt/firebird/firebird.log }
+  fb-log:        { enabled: true,  light: 60s, detailed: 10s, path: /opt/firebird/firebird.log, timezone: UTC }   # optional mount_path: read a bind mount instead of docker exec
   demo:          { enabled: false, light: 10s, detailed: 1s }   # test signal for the timeline

@@ -18,11 +18,13 @@ GO = docker run --rm -u $(shell id -u):$(shell id -g) \
 # The dev Firebird as seen from the Go container.
 FB_TEST_HOST ?= host.docker.internal
 FB_TEST_ENV = --add-host host.docker.internal:host-gateway \
-	-e FBMON_TEST_FB_HOST=$(FB_TEST_HOST) -e FB_PASSWORD=$(FB_TEST_PASSWORD)
+	-e FBMON_TEST_FB_HOST=$(FB_TEST_HOST) -e FB_PASSWORD=$(FB_TEST_PASSWORD) \
+	-v /var/run/docker.sock:/var/run/docker.sock --group-add $(shell stat -c %g /var/run/docker.sock) \
+	-e FBMON_TEST_DOCKER_CONTAINER=fb-dev
 else
 GO = CGO_ENABLED=0 $(GO_EXTRA) go
 FB_TEST_HOST ?= 127.0.0.1
-FB_TEST_ENV = FBMON_TEST_FB_HOST=$(FB_TEST_HOST) FB_PASSWORD=$(FB_TEST_PASSWORD)
+FB_TEST_ENV = FBMON_TEST_FB_HOST=$(FB_TEST_HOST) FB_PASSWORD=$(FB_TEST_PASSWORD) FBMON_TEST_DOCKER_CONTAINER=fb-dev
 endif
 
 .PHONY: build test lint fmt tidy run image test-fb fb-tests test-up test-down dev-up dev-down compose-check scenario
@@ -66,7 +68,7 @@ test-fb: | $(GO_CACHE)
 	$(MAKE) --no-print-directory GO_EXTRA='$(FB_TEST_ENV)' fb-tests
 
 fb-tests: | $(GO_CACHE)
-	$(GO) test -count=1 ./internal/firebird/ ./internal/modules/fbheader/ ./internal/modules/fbmon/ ./internal/modules/fbprobe/
+	$(GO) test -count=1 ./internal/firebird/ ./internal/docker/ ./internal/modules/fb...
 
 test-up: image
 	@mkdir -p $(TEST_DIR)/config $(TEST_DIR)/data $(TEST_DIR)/probe
@@ -77,6 +79,7 @@ test-up: image
 	docker run -d --name fbmon-test --restart unless-stopped \
 	  -p $(TEST_BIND):$(TEST_PORT):8080 \
 	  --add-host host.docker.internal:host-gateway -e FB_PASSWORD=$(FB_TEST_PASSWORD) \
+	  -v /var/run/docker.sock:/var/run/docker.sock:ro \
 	  -v $(TEST_DIR)/config:/config -v $(TEST_DIR)/data:/data \
 	  -v /proc:/host/proc:ro -v /sys:/host/sys:ro -v $(TEST_DIR)/probe:/probe \
 	  $(IMAGE)

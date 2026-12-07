@@ -25,6 +25,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   config keys.
 - `make test-fb` runs the live Firebird tests; `make test-up` also starts the dev
   Firebird and monitors it.
+- fbmon M4 Firebird modules: `fb-trace` (trace session over the Services API, ADR 002:
+  slow statements, procedures and triggers with plans and counters, failed statements
+  with their error, commits and rollbacks over 100 ms, attach/detach in detailed
+  profile; rates of statements, commits, connections, errors and lock conflicts;
+  threshold follows the profile; parameters suppressed unless `log_params`),
+  `fb-locks` (`fb_lock_print -o`: lock manager rates, mutex wait, owners waiting for
+  a lock), `fb-log` (new `firebird.log` entries with a severity guess, from a bind
+  mount or `docker exec tail`; firebird.conf changes recorded as config changes).
+- Minimal Docker client over the unix socket that only runs `fb_lock_print`, `tail`
+  and `cat firebird.conf` in containers (SPEC §10.5).
+- New config keys: `modules.fb-trace.instance`, `modules.fb-log.timezone`,
+  `mount_path`, `conf_path`.
 - `make test-up` / `make test-down`: a local test environment reachable from the LAN
   (`0.0.0.0:18080`); `make run` binds to `0.0.0.0` too.
 

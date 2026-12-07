@@ -1,0 +1,31 @@
+
+buildkitsandbox	Mon Dec  7 07:05:37 2026
+	/opt/firebird/bin/fbguard: guardian starting /opt/firebird/bin/firebird
+
+
+
+buildkitsandbox	Mon Dec  7 07:05:37 2026
+	setsockopt: error setting IPV6_V6ONLY to 0
+
+
+82bf096b0016	Mon Dec  7 12:12:03 2026
+	/opt/firebird/bin/fbguard: guardian starting /opt/firebird/bin/firebird
+
+
+
+82bf096b0016	Mon Dec  7 12:12:03 2026
+	setsockopt: error setting IPV6_V6ONLY to 0
+
+
+82bf096b0016	Mon Dec  7 12:32:59 2026
+	Sweep is started by SYSDBA
+	Database "/var/lib/firebird/data/test.fdb" 
+	OIT 10296, OAT 10297, OST 10297, Next 10298
+
+
+82bf096b0016	Mon Dec  7 12:32:59 2026
+	Sweep is finished
+	Database "/var/lib/firebird/data/test.fdb" 
+	1 workers, time 0.361 sec 
+	OIT 10298, OAT 10298, OST 10298, Next 10299
+

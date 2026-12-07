@@ -15,6 +15,7 @@ import (
 	_ "time/tzdata" // TZ works in a minimal image too
 
 	"fbmon/internal/core"
+	"fbmon/internal/docker"
 	"fbmon/internal/firebird"
 	"fbmon/internal/modules"
 	"fbmon/internal/store"
@@ -73,9 +74,13 @@ func run() int {
 
 	fb := firebird.NewClient(cfg) // nil without a firebird section
 	defer fb.Close()
+	var dk *docker.Client
+	if cfg.Docker.Socket != "" {
+		dk = docker.New(cfg.Docker.Socket)
+	}
 
 	reg := core.NewRegistry()
-	for _, m := range modules.All(cfg, fb) {
+	for _, m := range modules.All(cfg, fb, dk) {
 		if err := reg.Register(m); err != nil {
 			log.Error("module registry", "err", err)
 			return 1

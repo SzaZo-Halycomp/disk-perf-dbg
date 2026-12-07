@@ -1,0 +1,71 @@
+LOCK_HEADER BLOCK
+	Version: 147, Creation timestamp: 2026-12-07 12:22:05
+	Active owner:      0, Length: 1048576, Used: 134168
+	Enqs:  74682, Converts:   1029, Rejects:   1561, Blocks:     92
+	Deadlock scans:      0, Deadlocks:      0, Scan interval:  10
+	Acquires: 170077, Acquire blocks:    113, Spin count:   0
+	Mutex wait: 0.1%
+	Hash slots: 8191, Hash lengths (min/avg/max):    0/   0/   7
+	Hash lengths distribution:
+		0  :     8077	(98%)
+		1  :      106	(1%)
+		2  :        3	(0%)
+		3  :        1	(0%)
+		4  :        3	(0%)
+		5  :        0	(0%)
+		6  :        0	(0%)
+		7  :        1	(0%)
+	Remove node:      0, Insert queue:      0, Insert prior:      0
+	Owners (6):	forward:  78400, backward: 111752
+	Free owners (3):	forward: 105224, backward: 118944
+	Free locks (14):	forward: 103784, backward: 125432
+	Free requests (276):	forward: 120208, backward: 116616
+
+OWNER BLOCK  78400
+	Owner id: 171798693004, Type: 1
+	Process id:     40 (Alive), Thread id:   1178
+	Flags: 0x00                
+	Requests (6):	forward:  78768, backward: 132488
+	Blocks: *empty*
+	Pending: *empty*
+
+OWNER BLOCK  93216
+	Owner id: 171798693008, Type: 2
+	Process id:     40 (Alive), Thread id:    202
+	Flags: 0x00                
+	Requests (2):	forward:  93400, backward:  93544
+	Blocks: *empty*
+	Pending: *empty*
+
+OWNER BLOCK  93688
+	Owner id: 171798693009, Type: 2
+	Process id:     40 (Alive), Thread id:    203
+	Flags: 0x00                
+	Requests (8):	forward:  93872, backward: 112728
+	Blocks: *empty*
+	Pending: *empty*
+
+OWNER BLOCK  78584
+	Owner id: 171798711409, Type: 2
+	Process id:     40 (Alive), Thread id:   4221
+	Flags: 0x02  wake          
+	Requests (100):	forward:  93080, backward:  98440
+	Blocks: *empty*
+	Pending: *empty*
+
+OWNER BLOCK 125248
+	Owner id: 171798718732, Type: 2
+	Process id:     40 (Alive), Thread id:   4221
+	Flags: 0x00                
+	Requests (97):	forward: 114096, backward: 121072
+	Blocks: *empty*
+	Pending: *empty*
+
+OWNER BLOCK 111752
+	Owner id: 171798718855, Type: 2
+	Process id:     40 (Alive), Thread id:   1178
+	Flags: 0x00                
+	Requests (98):	forward:  98512, backward:  96928
+	Blocks: *empty*
+	Pending (1):	forward:  96928, backward:  96928
+

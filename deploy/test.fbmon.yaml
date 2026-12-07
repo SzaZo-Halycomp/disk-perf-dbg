@@ -4,6 +4,7 @@
 firebird:
   host: host.docker.internal
   database: /var/lib/firebird/data/test.fdb
+  container: fb-dev
 modules:
   host:        { enabled: true, light: 10s, detailed: 2s }
   disks:       { enabled: true, light: 10s, detailed: 2s }
@@ -11,4 +12,7 @@ modules:
   fb-header:   { enabled: true, light: 10s, detailed: 2s }
   fb-mon:      { enabled: true, light: 10s, detailed: 2s }
   fb-probe:    { enabled: true, light: 10s, detailed: 2s, db_path: /var/lib/firebird/data/fbmon_probe.fdb }
+  fb-trace:    { enabled: true, db_pattern: "%test.fdb" }
+  fb-locks:    { enabled: true, light: 10s, detailed: 2s }
+  fb-log:      { enabled: true, light: 10s, detailed: 5s }
   demo:        { enabled: true, light: 10s, detailed: 1s }
