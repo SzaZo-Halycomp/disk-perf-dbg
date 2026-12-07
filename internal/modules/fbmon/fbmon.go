@@ -10,6 +10,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strings"
 	"time"
@@ -329,7 +330,7 @@ func (m *Module) Collect(ctx context.Context, profile core.Profile) error {
 	if profile != core.ProfileDetailed {
 		txs = oldestPerClient(snap.txs, byAtt)
 	}
-	return m.env.Store.WriteBatch(ctx, func(b *store.Batch) error {
+	err = m.env.Store.WriteBatch(ctx, func(b *store.Batch) error {
 		for _, p := range pts {
 			if err := b.Point(p); err != nil {
 				return err
@@ -369,6 +370,32 @@ func (m *Module) Collect(ctx context.Context, profile core.Profile) error {
 		}
 		return nil
 	})
+	if err == nil {
+		m.publishClients(snap, ts)
+	}
+	return err
+}
+
+// publishClients tells the network modules (ping) which client addresses
+// are attached.
+func (m *Module) publishClients(s snapshot, ts int64) {
+	seen := map[string]bool{}
+	var ips []string
+	for _, a := range s.atts {
+		if a.system {
+			continue
+		}
+		addr, err := netip.ParseAddr(clientIP(a.ip))
+		if err != nil || seen[addr.String()] {
+			continue // local (XNET/embedded) or not an address
+		}
+		seen[addr.String()] = true
+		ips = append(ips, addr.String())
+	}
+	if len(ips) > 0 {
+		sort.Strings(ips)
+		m.env.Bus.Publish(core.Event{Topic: "clients.seen", TS: ts, Module: "fb-mon", Data: map[string]any{"ips": ips}})
+	}
 }
 
 func point(name, unit string, ts int64, v float64, labels map[string]string) store.Point {

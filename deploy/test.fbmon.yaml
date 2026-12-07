@@ -2,7 +2,7 @@
 # Copied once to deploy/dev/test/config/fbmon.yaml; edit that copy, not this file.
 # The Firebird modules watch the dev firebird:5 (fb-dev), which test-up starts.
 firebird:
-  host: host.docker.internal
+  host: 127.0.0.1         # fbmon-test runs on the host network (SPEC §11.1)
   database: /var/lib/firebird/data/test.fdb
   container: fb-dev
 modules:
@@ -15,4 +15,7 @@ modules:
   fb-trace:    { enabled: true, db_pattern: "%test.fdb" }
   fb-locks:    { enabled: true, light: 10s, detailed: 2s }
   fb-log:      { enabled: true, light: 10s, detailed: 5s }
+  net-latency: { enabled: true, interface: auto, ports: [3050, 8100] }
+  tcp-stats:   { enabled: true, light: 10s, detailed: 2s }
+  ping:        { enabled: true, light: 10s, detailed: 2s }
   demo:        { enabled: true, light: 10s, detailed: 1s }

@@ -27,7 +27,7 @@ FB_TEST_HOST ?= 127.0.0.1
 FB_TEST_ENV = FBMON_TEST_FB_HOST=$(FB_TEST_HOST) FB_PASSWORD=$(FB_TEST_PASSWORD) FBMON_TEST_DOCKER_CONTAINER=fb-dev
 endif
 
-.PHONY: build test lint fmt tidy run image test-fb fb-tests test-up test-down dev-up dev-down compose-check scenario
+.PHONY: build test lint fmt tidy run image test-fb fb-tests test-net test-up test-down dev-up dev-down compose-check scenario
 
 $(GO_CACHE):
 	@mkdir -p $@
@@ -70,6 +70,28 @@ test-fb: | $(GO_CACHE)
 fb-tests: | $(GO_CACHE)
 	$(GO) test -count=1 ./internal/firebird/ ./internal/docker/ ./internal/modules/fb...
 
+# test-net runs the network modules' live tests against the dev Firebird.
+# They need what the modules need in production (SPEC §11.0): host network,
+# host pid namespace, CAP_NET_RAW/NET_ADMIN/SYS_ADMIN, docker.sock. The test
+# binaries are built as you; only the binaries run as root, in a container.
+NET_TEST_PKGS = netlatency tcpstats ping
+NET_TEST_BIN  = $(CURDIR)/build/nettest
+test-net: | $(GO_CACHE)
+	docker compose -f deploy/docker-compose.dev.yml up -d --wait firebird
+	@mkdir -p $(NET_TEST_BIN)
+	@for p in $(NET_TEST_PKGS); do $(GO) test -c -o build/nettest/$$p.test ./internal/modules/$$p/ || exit 1; done
+	@net=$$(docker inspect fb-dev -f '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' | cut -c1-12); \
+	 ip=$$(docker inspect fb-dev -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'); \
+	 echo "capture on br-$$net, Firebird at $$ip"; \
+	 for p in $(NET_TEST_PKGS); do \
+	  docker run --rm --network host --pid host --cap-add NET_RAW --cap-add NET_ADMIN --cap-add SYS_ADMIN \
+	   -v /var/run/docker.sock:/var/run/docker.sock -v $(NET_TEST_BIN):/t:ro \
+	   -v $(CURDIR):/src:ro -w /src/internal/modules/$$p \
+	   -e FBMON_TEST_NET_IFACE=br-$$net -e FBMON_TEST_FB_HOST=$$ip -e FB_PASSWORD=$(FB_TEST_PASSWORD) \
+	   -e FBMON_TEST_DOCKER_CONTAINER=fb-dev -e FBMON_TEST_PING_TARGET=$$ip \
+	   $(GO_IMAGE) /t/$$p.test -test.count=1 -test.v $(NET_TEST_ARGS) || exit 1; \
+	 done
+
 test-up: image
 	@mkdir -p $(TEST_DIR)/config $(TEST_DIR)/data $(TEST_DIR)/probe
 	@chmod 777 $(TEST_DIR)/config  # the container (root) saves module switches here
@@ -77,8 +99,8 @@ test-up: image
 	$(DEV_COMPOSE) up -d firebird
 	-@docker rm -f fbmon-test >/dev/null 2>&1
 	docker run -d --name fbmon-test --restart unless-stopped \
-	  -p $(TEST_BIND):$(TEST_PORT):8080 \
-	  --add-host host.docker.internal:host-gateway -e FB_PASSWORD=$(FB_TEST_PASSWORD) \
+	  --network host --pid host --cap-add NET_RAW --cap-add NET_ADMIN --cap-add SYS_ADMIN \
+	  -e FBMON_LISTEN=$(TEST_BIND):$(TEST_PORT) -e FB_PASSWORD=$(FB_TEST_PASSWORD) \
 	  -v /var/run/docker.sock:/var/run/docker.sock:ro \
 	  -v $(TEST_DIR)/config:/config -v $(TEST_DIR)/data:/data \
 	  -v /proc:/host/proc:ro -v /sys:/host/sys:ro -v $(TEST_DIR)/probe:/probe \

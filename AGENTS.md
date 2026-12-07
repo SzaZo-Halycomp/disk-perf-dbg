@@ -54,6 +54,7 @@ Go 1.27, `CGO_ENABLED=0`. Without local Go, `make` runs Go in Docker. Full list 
 
 - `make test` runs `go test ./...`, and `make lint` runs `go vet` and staticcheck.
 - `make test-fb` also runs the live Firebird and Docker tests against the dev firebird:5.
+- `make test-net` runs the network modules' live tests (host network, extra capabilities, as root in a container).
 - `make dev-up` starts the dev stack (firebird:5, fbmon). `make compose-check` validates the compose files.
 - `make test-up` runs the image on this host on `0.0.0.0:18080` with all modules (`make test-down` stops it).
 - `make image` builds the production image. Deploying to TrueNAS: `docs/SPEC.md` §11.6.

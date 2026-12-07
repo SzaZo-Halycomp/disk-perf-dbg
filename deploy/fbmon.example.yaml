@@ -33,9 +33,9 @@ modules:
   smart:         { enabled: true,  light: 1h,  detailed: 1h }
   truenas-jobs:  { enabled: false, light: 60s, detailed: 15s, url: "https://localhost", api_key_env: TRUENAS_API_KEY }
   fsync-probe:   { enabled: true,  light: 30s, detailed: 5s, dir: /probe, count: 5 }
-  net-latency:   { enabled: true,  interface: "br-xxxx", ports: [3050, 8100], stall_ms: 1000, client_gap_ms: 5000 }
-  tcp-stats:     { enabled: true,  light: 30s, detailed: 5s }
-  ping:          { enabled: true,  light: 30s, detailed: 5s, targets: [], auto_clients: true }
+  net-latency:   { enabled: true,  interface: auto, ports: [3050, 8100], stall_ms: 1000, client_gap_ms: 5000 }
+  tcp-stats:     { enabled: true,  light: 30s, detailed: 5s, ports: [3050, 8100], rtt_ms: 50 }
+  ping:          { enabled: true,  light: 30s, detailed: 5s, targets: [], auto_clients: true, count: 3, max_targets: 64 }
   fb-header:     { enabled: true,  light: 30s, detailed: 5s }
   fb-mon:        { enabled: true,  light: 30s, detailed: 5s, sql_max_len: 2000 }
   fb-probe:      { enabled: true,  light: 30s, detailed: 5s, db_path: /Optopol/fbmon_probe.fdb }

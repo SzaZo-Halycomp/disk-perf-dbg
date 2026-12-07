@@ -11,7 +11,8 @@
   const MAX_DEFAULT_CHARTS = 12;
   // Shown first when the user has not picked charts: the bottleneck signals.
   const DEFAULT_CHARTS = [
-    "fbprobe.commit_ms", "fblock.pending_owners", "fbtrace.lock_conflicts", "fbtrace.max_commit_ms",
+    "net.resp_max_ms", "fbprobe.commit_ms", "fblock.pending_owners", "fbtrace.lock_conflicts", "fbtrace.max_commit_ms",
+    "tcp.retrans_s", "ping.worst_rtt_ms",
     "fb.gap", "fb.tps", "fsync.max_ms", "disk.f_await_ms", "disk.w_await_ms", "disk.util_pct", "psi.some_pct",
     "cpu.iowait_pct", "disk.w_s", "disk.aqu_sz", "cpu.user_pct", "mem.used_pct", "demo.sine",
   ];

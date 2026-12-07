@@ -132,6 +132,52 @@ func (m ModuleConfig) Int(key string, def int) int {
 	return def
 }
 
+// Ports returns the module-specific key as a list of TCP ports, def when it
+// is missing, and an error when it is not a non-empty list of ports.
+func (m ModuleConfig) Ports(key string, def []uint16) ([]uint16, error) {
+	v, ok := m.Extra[key]
+	if !ok || v == nil {
+		return def, nil
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: want a list of port numbers", key)
+	}
+	out := make([]uint16, 0, len(list))
+	for _, x := range list {
+		n, ok := x.(int)
+		if !ok || n < 1 || n > 65535 {
+			return nil, fmt.Errorf("%s: %v is not a port number", key, x)
+		}
+		out = append(out, uint16(n))
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s: empty list", key)
+	}
+	return out, nil
+}
+
+// Strings returns the module-specific key as a list of strings (nil when
+// missing; non-string items are skipped).
+func (m ModuleConfig) Strings(key string) []string {
+	list, _ := m.Extra[key].([]any)
+	var out []string
+	for _, x := range list {
+		if s, ok := x.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Bool returns the module-specific key as a bool, or def.
+func (m ModuleConfig) Bool(key string, def bool) bool {
+	if v, ok := m.Extra[key].(bool); ok {
+		return v
+	}
+	return def
+}
+
 // Module returns the configuration of the named module and whether the
 // configuration mentions it.
 func (c *Config) Module(name string) (ModuleConfig, bool) {

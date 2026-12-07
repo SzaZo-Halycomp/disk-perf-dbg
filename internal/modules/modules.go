@@ -16,6 +16,9 @@ import (
 	"fbmon/internal/modules/fbtrace"
 	"fbmon/internal/modules/fsyncprobe"
 	"fbmon/internal/modules/host"
+	"fbmon/internal/modules/netlatency"
+	"fbmon/internal/modules/ping"
+	"fbmon/internal/modules/tcpstats"
 )
 
 // All returns a fresh instance of every module, set up from cfg. fb is the
@@ -26,6 +29,9 @@ func All(cfg *core.Config, fb *firebird.Client, dk *docker.Client) []core.Module
 		host.New(cfg),
 		disks.New(cfg),
 		fsyncprobe.New(cfg),
+		netlatency.New(cfg, dk),
+		tcpstats.New(cfg, dk),
+		ping.New(cfg),
 		fbheader.New(fb),
 		fbmon.New(cfg, fb),
 		fbprobe.New(cfg, fb),

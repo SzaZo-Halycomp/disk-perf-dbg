@@ -11,3 +11,6 @@ All files are real output of `firebirdsql/firebird:5` (5.0.4) in the dev stack, 
 - `lock_print_idle.txt`: `fb_lock_print -d <db> -o` with no waiters.
 - `lock_print_pending.txt`: the same during a row-lock conflict: one owner has `Pending (1)`.
 - `firebird.log`: guardian start lines and a manual sweep (start and finish).
+- `proc_net_tcp.txt`, `proc_net_tcp6.txt`: `/proc/<pid>/net/tcp` and `tcp6` of the Firebird
+  container (its network namespace) with two client connections on 3050 from the bridge
+  gateway, a listener on 3050 and Docker's DNS listener.
