@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"fbmon/internal/core"
+	"fbmon/internal/firebird"
 	"fbmon/internal/store"
 )
 
@@ -29,6 +31,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/metrics/query", s.queryMetrics)
 	mux.HandleFunc("GET /api/events", s.listEventTables)
 	mux.HandleFunc("GET /api/events/{id}", s.queryEvents)
+	mux.HandleFunc("POST /api/firebird/test", s.testFirebird)
 }
 
 // apiError is the JSON body of every error answer.
@@ -405,4 +408,38 @@ func (s *Server) markPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)
+}
+
+// firebirdTestResponse is the Settings page's connection test result.
+type firebirdTestResponse struct {
+	OK     bool                 `json:"ok"`
+	Target string               `json:"target,omitempty"` // host:port:database, never the password
+	User   string               `json:"user,omitempty"`
+	Error  string               `json:"error,omitempty"`
+	Server *firebird.ServerInfo `json:"server,omitempty"`
+}
+
+// testFirebird opens a fresh attachment with the configured settings and
+// reports what the server says (SPEC M3: connection test in Settings).
+// A failed connection is still a 200: the test ran, its answer is "no".
+func (s *Server) testFirebird(w http.ResponseWriter, r *http.Request) {
+	fb := s.deps.Firebird
+	resp := firebirdTestResponse{}
+	if p := fb.Problem(); p != "" {
+		resp.Error = p
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	cfg := fb.Config()
+	resp.Target = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)) + ":" + cfg.Database
+	resp.User = cfg.User
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	info, err := fb.Test(ctx)
+	if err != nil {
+		resp.Error = err.Error()
+	} else {
+		resp.OK, resp.Server = true, &info
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

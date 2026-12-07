@@ -253,6 +253,10 @@ dataset; created automatically if missing; forced writes = same as monitored DB)
 - connect time; `SELECT 1 FROM RDB$DATABASE` time;
 - `INSERT` one row + `COMMIT` time (**commit latency**);
 - deletes rows older than 1 h.
+
+A cycle may run past its interval (up to 30 s; skipped cycles are fine): a step
+cut off at that limit is stored with its time so far, as a lower bound, so a
+stuck commit shows as a value, not as a gap.
 Never touches the application database. Prereq: CREATE DATABASE right (SYSDBA).
 
 **fb-trace** — Firebird trace session, named `fbmon-<instance>`:
@@ -354,6 +358,8 @@ CREATE TABLE report (id INTEGER PRIMARY KEY, created_at INTEGER,
 - `smart_snapshot(ts, dev, model, smr, temp, poh, load_cycles, realloc, pending, crc, apm)`
 - `truenas_job(ts_start, ts_end, job_id, method, description, state)`
 - `config_change(ts, module, key, old, new)`
+- `fb_probe_slow(ts, step, ms, threshold_ms, error)`: fb-probe steps over
+  `probe_commit_ms` / `probe_connect_ms`, and failed probes
 
 ## 7. Report engine
 
@@ -488,6 +494,8 @@ firebird:
   user: SYSDBA
   password_env: FB_PASSWORD
   bin: /opt/firebird/bin
+  # optional: role: <ROLE>; wire_crypt: enabled | disabled | required (default enabled);
+  # auth_plugin: Srp256 | Srp | Legacy_Auth (default Srp256)
 ```
 
 ## 9. Web UI

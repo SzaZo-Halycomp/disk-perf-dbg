@@ -1,7 +1,14 @@
 # fbmon config for the local test environment (make test-up).
 # Copied once to deploy/dev/test/config/fbmon.yaml; edit that copy, not this file.
+# The Firebird modules watch the dev firebird:5 (fb-dev), which test-up starts.
+firebird:
+  host: host.docker.internal
+  database: /var/lib/firebird/data/test.fdb
 modules:
   host:        { enabled: true, light: 10s, detailed: 2s }
   disks:       { enabled: true, light: 10s, detailed: 2s }
   fsync-probe: { enabled: true, light: 10s, detailed: 2s, dir: /probe, count: 5 }
+  fb-header:   { enabled: true, light: 10s, detailed: 2s }
+  fb-mon:      { enabled: true, light: 10s, detailed: 2s }
+  fb-probe:    { enabled: true, light: 10s, detailed: 2s, db_path: /var/lib/firebird/data/fbmon_probe.fdb }
   demo:        { enabled: true, light: 10s, detailed: 1s }

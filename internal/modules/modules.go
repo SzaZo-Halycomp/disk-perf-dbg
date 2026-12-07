@@ -4,18 +4,26 @@ package modules
 
 import (
 	"fbmon/internal/core"
+	"fbmon/internal/firebird"
 	"fbmon/internal/modules/demo"
 	"fbmon/internal/modules/disks"
+	"fbmon/internal/modules/fbheader"
+	"fbmon/internal/modules/fbmon"
+	"fbmon/internal/modules/fbprobe"
 	"fbmon/internal/modules/fsyncprobe"
 	"fbmon/internal/modules/host"
 )
 
-// All returns a fresh instance of every module, set up from cfg.
-func All(cfg *core.Config) []core.Module {
+// All returns a fresh instance of every module, set up from cfg. fb is the
+// shared Firebird client (nil when Firebird is not configured).
+func All(cfg *core.Config, fb *firebird.Client) []core.Module {
 	return []core.Module{
 		host.New(cfg),
 		disks.New(cfg),
 		fsyncprobe.New(cfg),
+		fbheader.New(fb),
+		fbmon.New(cfg, fb),
+		fbprobe.New(cfg, fb),
 		demo.New(),
 	}
 }

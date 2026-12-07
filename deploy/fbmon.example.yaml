@@ -50,3 +50,6 @@ firebird:
   user: SYSDBA
   password_env: FB_PASSWORD
   bin: /opt/firebird/bin
+  # role: RDB$ADMIN          # optional
+  # wire_crypt: enabled      # enabled (default) | disabled | required
+  # auth_plugin: Srp256      # Srp256 (default) | Srp | Legacy_Auth

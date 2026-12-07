@@ -12,6 +12,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `fsync-probe` (count × 8 KiB pwrite + fdatasync per interval, min/avg/p95/max, slow
   fsync events and `probe.fsync_slow` bus events).
 - Timeline shows the bottleneck charts first by default.
+- fbmon M3 Firebird modules: `fb-header` (OIT/OAT/OST/Next, gap = Next − OAT, tps
+  without fbmon's own transactions, database size, changes of forced writes, page
+  size, sweep interval, page buffers, backup state, read-only and ODS in
+  `config_change`), `fb-mon` (attachments, transactions and running statements from
+  the MON$ tables, page and record rates, cache hit ratio; fbmon's own attachment
+  left out), `fb-probe` (connect, SELECT 1, INSERT + COMMIT timed in an auto-created
+  probe database with the monitored database's forced-writes setting; slow steps
+  logged). All MON$ reads run in read-only read-committed transactions.
+- Settings page: Firebird connection test (server version, ODS, forced writes,
+  auth method, wire encryption). `firebird.role`, `wire_crypt` and `auth_plugin`
+  config keys.
+- `make test-fb` runs the live Firebird tests; `make test-up` also starts the dev
+  Firebird and monitors it.
 - `make test-up` / `make test-down`: a local test environment reachable from the LAN
   (`0.0.0.0:18080`); `make run` binds to `0.0.0.0` too.
 

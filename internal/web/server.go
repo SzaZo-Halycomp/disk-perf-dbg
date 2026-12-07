@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fbmon/internal/core"
+	"fbmon/internal/firebird"
 	"fbmon/internal/store"
 )
 
@@ -20,10 +21,12 @@ type Deps struct {
 	Store   *store.Store
 	Manager *core.Manager
 	Runs    *core.Runs
-	Clock   core.Clock
-	Log     *slog.Logger
-	Static  fs.FS // the UI files, index.html at the root
-	Version string
+	// Firebird is the shared client; nil when no firebird section is configured.
+	Firebird *firebird.Client
+	Clock    core.Clock
+	Log      *slog.Logger
+	Static   fs.FS // the UI files, index.html at the root
+	Version  string
 }
 
 // Server serves the API and the UI.
