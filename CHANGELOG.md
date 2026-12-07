@@ -12,6 +12,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `fsync-probe` (count × 8 KiB pwrite + fdatasync per interval, min/avg/p95/max, slow
   fsync events and `probe.fsync_slow` bus events).
 - Timeline shows the bottleneck charts first by default.
+- `make test-up` / `make test-down`: a local test environment reachable from the LAN
+  (`0.0.0.0:18080`); `make run` binds to `0.0.0.0` too.
 
 ### Fixed
 
