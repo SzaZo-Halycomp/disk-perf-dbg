@@ -1,7 +1,7 @@
 # Status: szazo
 
-- **Updated:** 2026-12-07 12:03 on k3s-1
-- **Branch:** wip/szazo/bootstrap
+- **Updated:** 2026-12-07 12:08 on k3s-1
+- **Branch:** wip/szazo/bootstrap-pr (PR to main)
 - **Last session note:** none
 
 ## Now (claimed)
@@ -10,7 +10,7 @@
 
 ## Next
 
-1. Push `wip/szazo/bootstrap` and open a PR so `main` gets its first commit.
+1. Get the bootstrap PR reviewed and merged; then delete `wip/szazo/bootstrap` (superseded).
 2. Start fbmon milestone M0 (skeleton), see `docs/CLAUDE.md`.
 
 ## Blocked / waiting
