@@ -1,0 +1,19 @@
+# deploy/examples/minimal.yml
+services:
+  fbmon:
+    image: fbmon:latest
+    container_name: fbmon
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: Europe/Budapest
+      FB_PASSWORD: ${FB_PASSWORD}
+    volumes:
+      - ./config:/config
+      - ./data:/data
+      - /proc:/host/proc:ro
+    networks: [fbnet]
+    restart: unless-stopped
+networks:
+  fbnet:
+    external: true        # the network the Firebird container is attached to

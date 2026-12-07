@@ -1,0 +1,27 @@
+# fbmon production image (SPEC §2): static Go binary on a small alpine runtime.
+# Build from the repo root: docker build -t fbmon:latest -f deploy/Dockerfile .
+
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+COPY web ./web
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath \
+      -ldflags "-s -w -X main.version=${VERSION}" \
+      -o /out/fbmon ./cmd/fbmon
+
+FROM alpine:3
+# smartmontools: the smart module (M8) calls smartctl.
+RUN apk add --no-cache ca-certificates smartmontools
+COPY --from=build /out/fbmon /usr/local/bin/fbmon
+COPY deploy/fbmon.example.yaml /etc/fbmon/fbmon.example.yaml
+ENV FBMON_CONFIG=/config/fbmon.yaml
+VOLUME ["/config", "/data"]
+EXPOSE 8080
+# Reads the same config and env as the server, so a changed listen port still works.
+HEALTHCHECK --interval=30s --timeout=6s --start-period=10s \
+  CMD ["/usr/local/bin/fbmon", "-healthcheck"]
+ENTRYPOINT ["/usr/local/bin/fbmon"]
