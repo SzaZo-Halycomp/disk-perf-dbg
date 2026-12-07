@@ -1,6 +1,6 @@
 # Status: szazo
 
-- **Updated:** 2026-12-07 15:33 on k3s-1
+- **Updated:** 2026-12-07 17:30 on k3s-1
 - **Branch:** wip/szazo/m6-incidents
 - **Last session note:** team/sessions/2026-12/2026-12-07-szazo-m5-network.md
 
@@ -10,12 +10,10 @@
 
 ## Next
 
-1. M6 plan (nothing coded yet): `Scheduler.Kick()` (extra cycle in every loop, quiet skip if running); `internal/core/incidents.go` detector on the bus (net.stall/net.stall_open ≥ 3 s, probe.commit_slow, probe.connect_slow, probe.fsync_slow, new fb.long_statement from fb-mon, locks.pending with a consecutive count ≥ 2, mark.keyword) → open incident, Burst(burst_minutes) + Kick, close 30 s after the last trigger, triggers JSON with count/first/last/max; `internal/store/incidents.go`; optional Snapshotter (fb-locks `-a` dump into fb_lock_dump with incident_id); fb-probe: connect+SELECT 1 vs threshold, publish timed-out steps, in-flight timer events; net-latency: second open-stall report at the incident threshold, client gaps buffered and stored only around incidents/marks (all marks published as mark.added); API /api/incidents[/{id}], incident detail page (±2 min, events API per table), incident bands on the timeline.
-2. Finish M6 and pass its acceptance check (IO-throttling opens an incident automatically and closes it after recovery; the detail page shows all modules' data ±2 min).
-3. net-latency client think-time events only while an incident or mark window is open (decided 2026-12-07; part of M6, SPEC §5.3).
-4. M7 reports: weight await values by I/O count when aggregating (a plain mean of 2 s awaits was 14 % off iostat for bursty reads).
-5. Slow-disk scenario: Docker on k3s-1 ignores `--device-write-iops` / `blkio_config`; writing the container's cgroup `io.max` works.
-6. Delete the superseded wip/szazo/bootstrap branch (ask first).
+1. M6 done and committed locally; push and open the PR when asked.
+2. M7 reports: weight await values by I/O count when aggregating (a plain mean of 2 s awaits was 14 % off iostat for bursty reads).
+3. Possible M6 follow-ups: fill `incident_id` in event rows written during an incident; lock pending from fb-mon as well (SPEC names fb-mon/fb-locks, only fb-locks triggers now); the incident detail page draws all ~100 charts (a short list first may read better).
+4. Delete the superseded wip/szazo/bootstrap branch (ask first).
 
 ## Blocked / waiting
 
@@ -23,6 +21,7 @@
 
 ## Done recently
 
+- M6: incident detector on the bus (SPEC §4.3 triggers, burst + immediate extra cycle, fb-locks lock dump), in-flight reports from fb-probe and net-latency, think-time events only around incidents/marks, Incidents and incident detail pages, timeline bands. Acceptance: 2 write IOPS on fb-dev's cgroup (`io.max`) opened incident 1 by itself 2.3 s in (server response 22 s, statement 57 s, probe commit 8.2 s, connect 2.6 s) and closed it at the release (+30 s quiet); the detail page shows events and 107 charts ±2 min. Also fixed: ping pinged departed clients and failed whole cycles on short budgets.
 - M5 merged into main (PR #7).
 - M5: net-latency (AF_PACKET on the Firebird container's veth, kernel BPF filter, flow tracking, histograms, stalls; Services API long-polls and Firebird deferred packets handled), tcp-stats (netlink in the container netns, /proc fallback), ping (connected clients). Acceptance on fb-dev: netem 500 ms moved every response to 500 ms–1 s (avg 501–503 ms, baseline 0.3–1.4 ms); a 5 s lock wait gave exactly one net_stall (4352 ms); 0 duplicate packets.
 - M4 merged into main (PR #6).

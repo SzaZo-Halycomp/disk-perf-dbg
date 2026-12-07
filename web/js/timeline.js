@@ -1,6 +1,7 @@
 // Timeline page: one uPlot chart per metric name (one series per label set),
-// shared cursor, marks drawn as vertical lines. Chart set and range are
-// remembered in localStorage.
+// shared cursor, marks drawn as vertical lines, incidents as shaded bands.
+// Chart set and range are remembered in localStorage. fbmon.charts lets
+// other pages (the incident detail) draw the same charts.
 "use strict";
 
 (function () {
@@ -47,10 +48,26 @@
     return { kind: "last", ms: 3600e3 };
   }
 
-  // marksPlugin draws each mark as a dashed vertical line with its note.
-  function marksPlugin(getMarks) {
+  // overlayPlugin shades each incident (from opened_at to closed_at, or
+  // now while open) and draws each mark as a dashed vertical line with its
+  // note.
+  function overlayPlugin(getMarks, getIncidents) {
     return {
       hooks: {
+        drawClear: (u) => {
+          const incs = getIncidents();
+          if (!incs.length) return;
+          const ctx = u.ctx;
+          const { left, top, width, height } = u.bbox;
+          ctx.save();
+          ctx.fillStyle = css("--incident");
+          for (const i of incs) {
+            const x0 = Math.max(left, u.valToPos(i.opened_at / 1000, "x", true));
+            const x1 = Math.min(left + width, u.valToPos((i.closed_at || Date.now()) / 1000, "x", true));
+            if (x1 >= x0) ctx.fillRect(x0, top, Math.max(2, x1 - x0), height);
+          }
+          ctx.restore();
+        },
         draw: (u) => {
           const marks = getMarks();
           if (!marks.length) return;
@@ -86,7 +103,8 @@
     return Math.max(300, container.clientWidth - 18);
   }
 
-  function makeChart(container, name, unit, series, xs, ys) {
+  // view: {marks(), incidents(), onSelect(from, to)}.
+  function makeChart(container, name, unit, series, xs, ys, view) {
     const muted = css("--muted");
     const grid = css("--grid");
     const opts = {
@@ -109,7 +127,7 @@
         { stroke: muted, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid } },
         { stroke: muted, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid }, size: 56 },
       ],
-      plugins: [marksPlugin(() => state ? state.marks : [])],
+      plugins: [overlayPlugin(view.marks, view.incidents)],
       hooks: {
         // Drag-select zooms all charts by switching to an absolute range.
         setSelect: [(u) => {
@@ -117,7 +135,7 @@
           const from = Math.round(u.posToVal(u.select.left, "x") * 1000);
           const to = Math.round(u.posToVal(u.select.left + u.select.width, "x") * 1000);
           u.setSelect({ width: 0, height: 0 }, false);
-          if (state) state.picker.set({ kind: "abs", from, to });
+          if (view.onSelect) view.onSelect(from, to);
         }],
       },
     };
@@ -139,17 +157,22 @@
     const width = chartWidth(s.charts);
     const step = Math.max(1000, Math.ceil((rng.to - rng.from) / width));
     try {
-      const [set, marks] = await Promise.all([
+      const [set, marks, incidents] = await Promise.all([
         names.length ? api("GET", "metrics/query?" + new URLSearchParams({
           names: names.join(","), from: rng.from, to: rng.to, step })) : null,
         api("GET", "marks?" + new URLSearchParams({ from: rng.from, to: rng.to })),
+        api("GET", "incidents?" + new URLSearchParams({ from: rng.from, to: rng.to })),
       ]);
       if (state !== s) return; // page left meanwhile
       s.marks = marks;
+      s.incidents = incidents;
       render(set, rng);
-      s.info.textContent = fmtTime(rng.from) + " – " + fmtTime(rng.to) +
+      const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+      s.info.replaceChildren(fmtTime(rng.from) + " – " + fmtTime(rng.to) +
         (set ? " · step " + Math.round(set.step / 1000) + " s" : "") +
-        " · " + marks.length + " mark" + (marks.length === 1 ? "" : "s");
+        " · " + plural(marks.length, "mark") + " · ",
+      incidents.length ? h("a", { href: "#incidents?" + new URLSearchParams({ from: rng.from, to: rng.to }) },
+        plural(incidents.length, "incident")) : "0 incidents");
     } catch (err) {
       toast("Timeline: " + err.message, true);
     }
@@ -167,6 +190,17 @@
           : "No module has written a metric yet. Enable the demo module on the Modules page to try the timeline.")));
       return;
     }
+    s.plots = drawCharts(s.charts, set, rng, {
+      marks: () => (state ? state.marks : []),
+      incidents: () => (state ? state.incidents : []),
+      onSelect: (from, to) => { if (state) state.picker.set({ kind: "abs", from, to }); },
+    });
+  }
+
+  // drawCharts appends one chart per metric name in set to container and
+  // returns the uPlot instances.
+  function drawCharts(container, set, rng, view) {
+    const plots = [];
     const byName = new Map();
     set.series.forEach((m, i) => {
       if (!byName.has(m.name)) byName.set(m.name, { unit: m.unit, idx: [] });
@@ -177,12 +211,40 @@
       const [xs, ys] = chartData(set, g.idx);
       const box = h("div", { class: "chart" },
         h("h3", {}, name, g.unit ? h("span", { class: "unit" }, " (" + g.unit + ")") : null));
-      s.charts.append(box);
-      const plot = makeChart(box, name, g.unit, g.idx.map((i) => set.series[i]), xs, ys);
+      container.append(box);
+      const plot = makeChart(box, name, g.unit, g.idx.map((i) => set.series[i]), xs, ys, view);
       plot.setScale("x", { min: rng.from / 1000, max: rng.to / 1000 });
-      s.plots.push(plot);
+      plots.push(plot);
     }
+    return plots;
   }
+
+  // queryAll fetches names in chunks the API accepts and merges the sets
+  // on their bucket times (each set lists only buckets that have data).
+  async function queryAll(names, rng, step) {
+    const CHUNK = 50;
+    const parts = [];
+    for (let i = 0; i < names.length; i += CHUNK) {
+      parts.push(api("GET", "metrics/query?" + new URLSearchParams({
+        names: names.slice(i, i + CHUNK).join(","), from: rng.from, to: rng.to, step })));
+    }
+    const sets = await Promise.all(parts);
+    if (!sets.length) return null;
+    const ts = [...new Set(sets.flatMap((st) => st.ts))].sort((a, b) => a - b);
+    const at = new Map(ts.map((t, j) => [t, j]));
+    const out = { ...sets[0], ts, series: [], values: [] };
+    for (const st of sets) {
+      out.series.push(...st.series);
+      for (const vals of st.values) {
+        const col = new Array(ts.length).fill(null);
+        st.ts.forEach((t, j) => { col[at.get(t)] = vals[j]; });
+        out.values.push(col);
+      }
+    }
+    return out;
+  }
+
+  fbmon.charts = { draw: drawCharts, queryAll, width: chartWidth, order: chartOrder };
 
   // chartOrder puts the bottleneck signals first, then the rest by name.
   function chartOrder(names) {
@@ -252,7 +314,7 @@
     async mount(root, params) {
       const initial = fbmon.rangeFromParams(params, loadRange());
       const info = h("span", { class: "muted" });
-      state = { plots: [], marks: [], catalog: [], names: [], chosen: new Set(), info, live: false };
+      state = { plots: [], marks: [], incidents: [], catalog: [], names: [], chosen: new Set(), info, live: false };
       const picker = fbmon.rangePicker(initial, (r) => {
         if (r.kind !== "abs") localStorage.setItem(RANGE_KEY, JSON.stringify(r));
         load();
@@ -276,8 +338,12 @@
         for (const p of state.plots) p.setSize({ width: chartWidth(state.charts), height: 180 });
       };
       window.addEventListener("resize", state.onResize);
-      // A new mark shows at once.
-      state.offStatus = fbmon.onStatus((_, ev) => { if (ev && ev.mark) load(); });
+      // A new mark, or an incident opening, shows at once.
+      let incID = fbmon.status().incident ? fbmon.status().incident.id : 0;
+      state.offStatus = fbmon.onStatus((st, ev) => {
+        const id = st.incident ? st.incident.id : 0;
+        if ((ev && ev.mark) || id !== incID) { incID = id; load(); }
+      });
 
       try {
         await loadCatalog();

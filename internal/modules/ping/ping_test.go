@@ -85,4 +85,16 @@ func TestLive(t *testing.T) {
 		t.Error("no ping.loss event")
 	}
 	t.Logf("rtt %v", rtt)
+
+	// A 1.5 s budget (detailed profile, short interval) is shorter than the
+	// unanswered target's timeout: it still counts as loss, the cycle passes.
+	bctx, bcancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer bcancel()
+	start := time.Now()
+	if err := m.Collect(bctx, core.ProfileDetailed); err != nil {
+		t.Fatalf("collect within a short budget: %v", err)
+	}
+	if took := time.Since(start); took > 1500*time.Millisecond {
+		t.Errorf("took %v", took)
+	}
 }

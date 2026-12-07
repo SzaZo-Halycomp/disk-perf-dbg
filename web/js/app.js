@@ -92,7 +92,7 @@ const fbmon = (function () {
     const page = pages[name] || pages.dashboard;
     if (current && current.page.unmount) current.page.unmount();
     for (const a of $("nav").querySelectorAll("a")) {
-      a.classList.toggle("active", a.getAttribute("href") === "#" + name);
+      a.classList.toggle("active", a.getAttribute("href") === "#" + (name === "incident" ? "incidents" : name));
     }
     const root = $("page");
     root.replaceChildren();
@@ -121,6 +121,15 @@ const fbmon = (function () {
       badge.hidden = true;
       btn.textContent = "Start run";
       btn.className = "";
+    }
+    const inc = $("incident-badge");
+    if (status.incident) {
+      inc.hidden = false;
+      inc.href = "#incident?id=" + status.incident.id;
+      inc.textContent = "● Incident #" + status.incident.id + " (since " + fmtTime(status.incident.opened_at, false) + ")";
+      inc.title = status.incident.summary;
+    } else {
+      inc.hidden = true;
     }
     for (const f of listeners) f(status);
   }
@@ -283,7 +292,7 @@ const fbmon = (function () {
     window.addEventListener("hashchange", route);
     refreshStatus();
     refreshHealth();
-    setInterval(refreshStatus, 10000);
+    setInterval(refreshStatus, 5000);
     setInterval(refreshHealth, 15000);
     route();
   }

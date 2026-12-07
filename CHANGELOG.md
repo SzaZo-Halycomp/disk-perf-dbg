@@ -54,8 +54,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `make test-up` / `make test-down`: a local test environment reachable from the LAN
   (`0.0.0.0:18080`); `make run` binds to `0.0.0.0` too.
 
+- fbmon M6 incidents (SPEC §4.3): an incident opens automatically when a trigger
+  fires (server response > 3 s, fb-probe commit or connect + SELECT 1 > 2 s, a
+  single fsync > 500 ms, a statement running > 10 s, lock waits in 2 consecutive
+  samples, a mark with the hang keyword) and closes 30 s after the last one. On
+  open fbmon switches to the detailed profile for `burst_minutes`, runs one
+  extra cycle of every module at once and stores the full lock table. New
+  Incidents page, incident detail page (triggers, every module's events and
+  charts ±2 min), incident bands on the Timeline, open incident in the top bar,
+  `GET /api/incidents[/{id}]`.
+- net-latency reports a request still waiting every 5 s; fb-probe reports a
+  connect or commit step still running past its threshold, and slow steps that
+  timed out or failed.
+
 ### Fixed
 
+- net-latency stores client think-time events only around incidents and marks
+  instead of one for every idle connection.
+- ping no longer pings clients that disconnected while fb-mon or tcp-stats saw no
+  client at all, and a target that does not answer within the cycle's budget
+  counts as loss instead of failing the whole cycle.
 - An active run is resumed before the modules start, so the first cycle uses the
   run's profile (no "cycle skipped" warning at startup).
 - fbmon M1 core UI: runs (start/stop with profile switch, resumed after restart),

@@ -151,6 +151,36 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 // with the time it had taken so far (at least probeTimeout).
 const probeTimeout = 30 * time.Second
 
+// watchRepeat is how often a step still running past its threshold is
+// published again, so an incident stays open while it hangs.
+const watchRepeat = 5 * time.Second
+
+// watch publishes probe.<step>_slow with open=true when the step started at
+// since is still running after thresholdMs, and every watchRepeat after
+// that, until the returned stop is called (more than once is fine).
+func (m *Module) watch(step string, thresholdMs float64, since time.Time) func() {
+	if thresholdMs <= 0 || m.env.Bus == nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTimer(time.Duration(thresholdMs * float64(time.Millisecond)))
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				m.env.Bus.Publish(core.Event{Topic: "probe." + step + "_slow", TS: since.UnixMilli(), Module: "fb-probe",
+					Data: map[string]any{"ms": ms(time.Since(since)), "threshold_ms": thresholdMs, "open": true}})
+				t.Reset(watchRepeat)
+			}
+		}
+	}()
+	var once sync.Once
+	return func() { once.Do(func() { close(done) }) }
+}
+
 // probe runs one cycle on a fresh attachment, so connect time is measured too.
 func (m *Module) probe(ctx context.Context) result {
 	r := result{connectMs: -1, selectMs: -1, insertMs: -1, commitMs: -1}
@@ -173,6 +203,8 @@ func (m *Module) probe(ctx context.Context) result {
 	db.SetMaxOpenConns(1)
 
 	t0 = time.Now()
+	stopConnWatch := m.watch("connect", m.connectMs, t0) // connect + SELECT 1
+	defer stopConnWatch()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fail("connect", &r.connectMs, err)
@@ -186,6 +218,7 @@ func (m *Module) probe(ctx context.Context) result {
 		return fail("select", &r.selectMs, err)
 	}
 	r.selectMs = ms(time.Since(t0))
+	stopConnWatch()
 
 	t0 = time.Now()
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -198,6 +231,8 @@ func (m *Module) probe(ctx context.Context) result {
 	}
 	r.insertMs = ms(time.Since(t0))
 	t0 = time.Now()
+	stopCommitWatch := m.watch("commit", m.commitMs, t0)
+	defer stopCommitWatch()
 	if err := tx.Commit(); err != nil {
 		return fail("commit", &r.commitMs, err)
 	}
@@ -214,8 +249,9 @@ func (m *Module) store(ctx context.Context, ts int64, r result) error {
 		errText string
 	}
 	var slows []slow
-	if r.connectMs >= 0 && m.connectMs > 0 && r.connectMs > m.connectMs {
-		slows = append(slows, slow{"connect", r.connectMs, m.connectMs, ""})
+	// SPEC §4.3: the trigger is connect + SELECT 1.
+	if conn := r.connectMs + max(r.selectMs, 0); r.connectMs >= 0 && m.connectMs > 0 && conn > m.connectMs {
+		slows = append(slows, slow{"connect", conn, m.connectMs, ""})
 	}
 	if r.commitMs >= 0 && m.commitMs > 0 && r.commitMs > m.commitMs {
 		slows = append(slows, slow{"commit", r.commitMs, m.commitMs, ""})
@@ -225,8 +261,12 @@ func (m *Module) store(ctx context.Context, ts int64, r result) error {
 		if r.timedOut {
 			v = map[string]float64{"connect": r.connectMs, "select": r.selectMs, "insert": r.insertMs, "commit": r.commitMs}[r.failedStep]
 		}
-		// A timed-out connect or commit already has its slow row above.
-		if !(r.timedOut && len(slows) > 0 && slows[len(slows)-1].step == r.failedStep) {
+		// A timed-out connect (or select) or commit already has its slow row above.
+		last := ""
+		if len(slows) > 0 {
+			last = slows[len(slows)-1].step
+		}
+		if !(r.timedOut && (last == r.failedStep || (last == "connect" && r.failedStep == "select"))) {
 			slows = append(slows, slow{r.failedStep, v, 0, r.err.Error()})
 		} else {
 			slows[len(slows)-1].errText = r.err.Error()
@@ -268,10 +308,14 @@ func (m *Module) store(ctx context.Context, ts int64, r result) error {
 		return err
 	}
 	for _, s := range slows {
-		if s.errText == "" {
-			m.env.Bus.Publish(core.Event{Topic: "probe." + s.step + "_slow", TS: ts, Module: "fb-probe",
-				Data: map[string]any{"ms": s.ms, "threshold_ms": s.thr}})
+		if s.ms < 0 || s.thr <= 0 {
+			continue // failed at once (e.g. database down) or a step without a trigger
 		}
+		data := map[string]any{"ms": s.ms, "threshold_ms": s.thr}
+		if s.errText != "" {
+			data["error"] = s.errText
+		}
+		m.env.Bus.Publish(core.Event{Topic: "probe." + s.step + "_slow", TS: ts, Module: "fb-probe", Data: data})
 	}
 	return nil
 }

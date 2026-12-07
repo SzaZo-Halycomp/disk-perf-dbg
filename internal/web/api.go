@@ -24,6 +24,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/runs", s.startRun)
 	mux.HandleFunc("POST /api/runs/stop", s.stopRun)
 	mux.HandleFunc("GET /api/marks", s.listMarks)
+	mux.HandleFunc("GET /api/incidents", s.listIncidents)
+	mux.HandleFunc("GET /api/incidents/{id}", s.getIncident)
 	mux.HandleFunc("POST /api/marks", s.addMark)
 	mux.HandleFunc("GET /api/modules", s.listModules)
 	mux.HandleFunc("PUT /api/modules/{name}", s.updateModule)
@@ -81,6 +83,8 @@ type statusResponse struct {
 	Profile core.Profile `json:"profile"`
 	Run     *store.Run   `json:"run"`
 	TimeMs  int64        `json:"time_ms"`
+	// Incident is the open incident, if any.
+	Incident *store.Incident `json:"incident"`
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +97,82 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		resp.Run = &run
 	}
+	if s.deps.Incidents != nil {
+		if in, ok := s.deps.Incidents.Current(); ok {
+			resp.Incident = &in
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// live replaces the open incident's stored row with the detector's state,
+// which may be a few seconds newer.
+func (s *Server) live(in store.Incident) store.Incident {
+	if s.deps.Incidents != nil && in.Open() {
+		if cur, ok := s.deps.Incidents.Current(); ok && cur.ID == in.ID {
+			return cur
+		}
+	}
+	return in
+}
+
+func (s *Server) listIncidents(w http.ResponseWriter, r *http.Request) {
+	from, to, err := s.timeRange(r)
+	if err != nil {
+		s.fail(w, http.StatusBadRequest, err)
+		return
+	}
+	limit := 500
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if limit, err = strconv.Atoi(v); err != nil || limit < 1 {
+			s.fail(w, http.StatusBadRequest, errors.New("limit must be a positive number"))
+			return
+		}
+	}
+	list, err := s.deps.Store.ListIncidents(r.Context(), from, to, limit)
+	if err != nil {
+		s.fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	for i := range list {
+		list[i] = s.live(list[i])
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+// IncidentWindow is how much before and after an incident its detail page
+// shows (SPEC §9: ±2 min).
+const IncidentWindow = 2 * time.Minute
+
+type incidentResponse struct {
+	store.Incident
+	// The detail page's range: opened_at − 2 min to closed_at (or now) + 2 min.
+	From int64 `json:"from"`
+	To   int64 `json:"to"`
+}
+
+func (s *Server) getIncident(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		s.fail(w, http.StatusBadRequest, errors.New("id must be a number"))
+		return
+	}
+	in, err := s.deps.Store.GetIncident(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		s.fail(w, http.StatusNotFound, fmt.Errorf("no incident %d", id))
+		return
+	}
+	if err != nil {
+		s.fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	in = s.live(in)
+	end := in.ClosedAt
+	if end == 0 {
+		end = s.deps.Clock.Now().UnixMilli()
+	}
+	win := IncidentWindow.Milliseconds()
+	writeJSON(w, http.StatusOK, incidentResponse{Incident: in, From: in.OpenedAt - win, To: end + win})
 }
 
 func (s *Server) setProfile(w http.ResponseWriter, r *http.Request) {

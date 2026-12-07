@@ -29,6 +29,7 @@ type Module struct {
 	prev     Header
 	prevAt   time.Time
 	havePrev bool
+	pendingN int // consecutive samples with pending owners
 }
 
 // New returns the module. dk is nil when no docker socket is configured.
@@ -67,6 +68,13 @@ func (*Module) Describe() core.ModuleInfo {
 				{Name: "thread_id", Title: "Thread", Type: "number"},
 				{Name: "flags", Title: "Flags", Type: "text"},
 			},
+		}, {
+			ID: "fb-lock-dumps", Title: "Lock table dumps", Table: "fb_lock_dump", TSCol: "ts",
+			Columns: []store.EventColumn{
+				{Name: "ts", Title: "Time", Type: "time"},
+				{Name: "incident_id", Title: "Incident", Type: "number"},
+				{Name: "text", Title: "fb_lock_print -a", Type: "text"},
+			},
 		}},
 		DefaultLight:    60 * time.Second,
 		DefaultDetailed: 5 * time.Second,
@@ -78,8 +86,9 @@ func (*Module) Migrations() []string {
 		`CREATE TABLE fb_lock_pending (ts INTEGER NOT NULL, owner_id TEXT, owner_type INTEGER, pid INTEGER,
 			thread_id INTEGER, flags TEXT, requests INTEGER, pending INTEGER, run_id INTEGER, incident_id INTEGER)`,
 		`CREATE INDEX fb_lock_pending_ts ON fb_lock_pending(ts)`,
-		// Full dumps taken on incidents (M6).
+		// Full dumps taken on incidents.
 		`CREATE TABLE fb_lock_dump (ts INTEGER NOT NULL, incident_id INTEGER, text TEXT)`,
+		`CREATE INDEX fb_lock_dump_ts ON fb_lock_dump(ts)`,
 	}
 }
 
@@ -116,7 +125,7 @@ func (m *Module) Check(ctx context.Context) core.PrereqResult {
 
 func (m *Module) Start(_ context.Context, env core.ModuleEnv) error {
 	m.env = env
-	m.havePrev = false
+	m.havePrev, m.pendingN = false, 0
 	return nil
 }
 
@@ -189,10 +198,24 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 		return err
 	}
 	if len(pending) > 0 {
+		m.pendingN++
 		m.env.Bus.Publish(core.Event{Topic: "locks.pending", TS: ts, Module: "fb-locks",
-			Data: map[string]any{"owners": len(pending)}})
+			Data: map[string]any{"owners": len(pending), "samples": m.pendingN}})
+	} else {
+		m.pendingN = 0
 	}
 	return nil
+}
+
+// Snapshot stores the full lock table (-a) for an incident (SPEC §4.3).
+func (m *Module) Snapshot(ctx context.Context, incidentID int64) error {
+	text, err := m.Dump(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = m.env.Store.DB().ExecContext(ctx, "INSERT INTO fb_lock_dump(ts, incident_id, text) VALUES (?, ?, ?)",
+		m.env.Clock.Now().UnixMilli(), incidentID, text)
+	return err
 }
 
 // errReset is internal: the lock table was re-created between samples.

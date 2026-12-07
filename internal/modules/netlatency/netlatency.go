@@ -42,6 +42,13 @@ type Module struct {
 	env    core.ModuleEnv
 	cancel context.CancelFunc
 	done   chan struct{}
+
+	// Owned by the capture goroutine: incident and mark events, and the
+	// client gaps kept around them.
+	incidents <-chan core.Event
+	marks     <-chan core.Event
+	unsub     []func()
+	gaps      gapKeeper
 }
 
 // New returns the module.
@@ -208,6 +215,9 @@ func (m *Module) Start(ctx context.Context, env core.ModuleEnv) error {
 		}
 		m.setIface(ifc, note)
 	}
+	inc, u1 := env.Bus.Subscribe("incident.", 64)
+	marks, u2 := env.Bus.Subscribe("mark.added", 64)
+	m.incidents, m.marks, m.unsub, m.gaps = inc, marks, []func(){u1, u2}, gapKeeper{}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel, m.done = cancel, make(chan struct{})
 	go func() {
@@ -215,6 +225,27 @@ func (m *Module) Start(ctx context.Context, env core.ModuleEnv) error {
 		m.run(ctx)
 	}()
 	return nil
+}
+
+// events applies the incident and mark events that arrived, returning the
+// buffered client gaps to store now.
+func (m *Module) events() []Stall {
+	var out []Stall
+	for {
+		select {
+		case ev := <-m.incidents:
+			switch ev.Topic {
+			case "incident.opened":
+				out = append(out, m.gaps.incidentOpened(time.UnixMilli(ev.TS))...)
+			case "incident.closed":
+				m.gaps.incidentClosed(time.Now())
+			}
+		case ev := <-m.marks:
+			out = append(out, m.gaps.mark(time.UnixMilli(ev.TS), time.Now())...)
+		default:
+			return out
+		}
+	}
 }
 
 func (m *Module) Stop(ctx context.Context) error {
@@ -228,6 +259,10 @@ func (m *Module) Stop(ctx context.Context) error {
 		return ctx.Err()
 	}
 	m.cancel = nil
+	for _, u := range m.unsub {
+		u()
+	}
+	m.unsub = nil
 	return nil
 }
 
@@ -297,6 +332,7 @@ func (m *Module) captureLoop(ctx context.Context) error {
 			}
 		}
 		now := time.Now()
+		w.stalls = append(w.stalls, m.events()...)
 		if now.After(nextOpen) {
 			for _, o := range tr.OpenStalls(now) {
 				m.env.Bus.Publish(core.Event{Topic: "net.stall_open", TS: o.Start.UnixMilli(), Module: "net-latency",
@@ -330,10 +366,12 @@ func newWriter(m *Module) *writer {
 }
 
 func (w *writer) stall(s Stall) {
-	w.stalls = append(w.stalls, s)
 	topic := "net.stall"
 	if s.Kind == "client" {
 		topic = "net.client_gap"
+		w.stalls = append(w.stalls, w.m.gaps.add(s, time.Now())...)
+	} else {
+		w.stalls = append(w.stalls, s)
 	}
 	w.m.env.Bus.Publish(core.Event{Topic: topic, TS: s.Start.UnixMilli(), Module: "net-latency",
 		Data: map[string]any{"client_ip": s.Key.Client.String(), "server_port": s.Key.ServerPort,

@@ -160,7 +160,10 @@ func TestStallAndOpen(t *testing.T) {
 		t.Fatalf("open %+v", o)
 	}
 	if len(tr.OpenStalls(c.at(2500))) != 0 {
-		t.Error("open reported twice")
+		t.Error("open reported again within OpenRepeat")
+	}
+	if o := tr.OpenStalls(c.at(1500 + 5000)); len(o) != 1 {
+		t.Error("still waiting, not reported again after OpenRepeat")
 	}
 	s := tr.Add(pkt(c.at(5000), false, 3050, 900, 300, 0))
 	if len(s) != 1 || s[0].Kind != "server" || s[0].Duration != 5*time.Second || s[0].BytesBefore != 80 || s[0].BytesAfter != 300 {

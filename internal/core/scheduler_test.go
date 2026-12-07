@@ -155,3 +155,27 @@ func TestSchedulerBurstEnds(t *testing.T) {
 		t.Error("still detailed after the burst ended")
 	}
 }
+
+func TestSchedulerKick(t *testing.T) {
+	var n atomic.Int32
+	s := NewScheduler(quietLog(), SystemClock, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	s.Start(ctx)
+	if err := s.Add(Job{Name: "a", Light: time.Hour, Detailed: time.Hour,
+		Run: func(context.Context, Profile) error { n.Add(1); return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond) // the first cycle
+	s.Kick()
+	time.Sleep(30 * time.Millisecond)
+	s.Kick()
+	time.Sleep(30 * time.Millisecond)
+	s.Stop()
+	if got := n.Load(); got != 3 {
+		t.Errorf("ran %d times, want 3 (first + 2 kicks)", got)
+	}
+	if s.Skipped() != 0 {
+		t.Error("kick counted as skipped")
+	}
+}

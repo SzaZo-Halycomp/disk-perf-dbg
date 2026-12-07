@@ -51,6 +51,7 @@ type Scheduler struct {
 	base       Profile
 	burstUntil time.Time
 	changed    chan struct{} // closed and replaced when the profile may have changed
+	kicked     chan struct{} // closed and replaced by Kick
 	burstTimer *time.Timer
 	ctx        context.Context
 	loops      map[string]*loopHandle
@@ -68,7 +69,24 @@ func NewScheduler(log *slog.Logger, clock Clock, onResult func(Result)) *Schedul
 		onResult: onResult,
 		base:     ProfileLight,
 		changed:  make(chan struct{}),
+		kicked:   make(chan struct{}),
 	}
+}
+
+// Kick starts one extra cycle in every loop now, with the profile in
+// effect (SPEC §4.3: an immediate snapshot when an incident opens). A loop
+// whose cycle is still running keeps that one: it is recent enough.
+func (s *Scheduler) Kick() {
+	s.mu.Lock()
+	close(s.kicked)
+	s.kicked = make(chan struct{})
+	s.mu.Unlock()
+}
+
+func (s *Scheduler) kickCh() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.kicked
 }
 
 // Profile returns the profile in effect now.
@@ -234,8 +252,11 @@ func (s *Scheduler) loop(ctx context.Context, j Job) {
 	)
 	defer cycles.Wait()
 
-	start := func(p Profile) {
+	start := func(p Profile, quiet bool) {
 		if !running.CompareAndSwap(false, true) {
+			if quiet {
+				return
+			}
 			s.skipped.Add(1)
 			s.log.Warn("collect still running, cycle skipped", "module", j.Name, "profile", p)
 			return
@@ -253,7 +274,8 @@ func (s *Scheduler) loop(ctx context.Context, j Job) {
 	}
 
 	profile, changed := s.watch()
-	start(profile) // first sample right away
+	kicked := s.kickCh()
+	start(profile, false) // first sample right away
 	ticker := time.NewTicker(j.interval(profile))
 	defer ticker.Stop()
 	for {
@@ -261,7 +283,10 @@ func (s *Scheduler) loop(ctx context.Context, j Job) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			start(profile)
+			start(profile, false)
+		case <-kicked:
+			kicked = s.kickCh()
+			start(profile, true)
 		case <-changed:
 			p, ch := s.watch()
 			changed = ch
@@ -272,7 +297,7 @@ func (s *Scheduler) loop(ctx context.Context, j Job) {
 			profile = p
 			ticker.Reset(j.interval(profile))
 			if profile == ProfileDetailed {
-				start(profile) // detailed data matters most right at the switch
+				start(profile, true) // detailed data matters most right at the switch
 			}
 		}
 	}
