@@ -1,0 +1,7 @@
+# fbmon config for the local test environment (make test-up).
+# Copied once to deploy/dev/test/config/fbmon.yaml; edit that copy, not this file.
+modules:
+  host:        { enabled: true, light: 10s, detailed: 2s }
+  disks:       { enabled: true, light: 10s, detailed: 2s }
+  fsync-probe: { enabled: true, light: 10s, detailed: 2s, dir: /probe, count: 5 }
+  demo:        { enabled: true, light: 10s, detailed: 1s }

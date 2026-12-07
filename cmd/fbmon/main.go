@@ -71,7 +71,7 @@ func run() int {
 	defer st.Close()
 
 	reg := core.NewRegistry()
-	for _, m := range modules.All() {
+	for _, m := range modules.All(cfg) {
 		if err := reg.Register(m); err != nil {
 			log.Error("module registry", "err", err)
 			return 1
@@ -83,13 +83,14 @@ func run() int {
 		return core.SetModuleEnabledInFile(*configPath, module, enabled)
 	})
 	runs := core.NewRuns(st, mgr.Scheduler(), bus, core.SystemClock, log, cfg.Incidents.MarkKeyword)
+	// Resume before the modules start, so their first cycle already uses
+	// the run's profile.
+	if err := runs.Resume(ctx); err != nil {
+		log.Error("cannot resume active run", "err", err)
+	}
 	if err := mgr.Start(ctx); err != nil {
 		log.Error("cannot start modules", "err", err)
 		return 1
-	}
-
-	if err := runs.Resume(ctx); err != nil {
-		log.Error("cannot resume active run", "err", err)
 	}
 
 	srv := web.New(cfg.Server.Listen, web.Deps{

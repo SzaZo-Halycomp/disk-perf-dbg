@@ -22,6 +22,7 @@ debug tool for the people who run Firebird apps (for example PTS on TrueNAS SCAL
 | `setup/` | `bootstrap.sh`, git hooks | Setting up a machine |
 | `cmd/`, `internal/`, `web/` | Go service and embedded UI (layout: `docs/CLAUDE.md`) | Working on fbmon |
 | `deploy/` | Dockerfile, example config, compose files (SPEC §11) | Building, deploying |
+| `testdata/` | Recorded fixtures (`/proc` samples) for parser tests | Writing a parser test |
 
 ## Who am I?
 
@@ -53,5 +54,6 @@ Go 1.27, `CGO_ENABLED=0`. Without local Go, `make` runs Go in Docker. Full list 
 
 - `make test` runs `go test ./...`, and `make lint` runs `go vet` and staticcheck.
 - `make dev-up` starts the dev stack (firebird:5, fbmon). `make compose-check` validates the compose files.
+- `make test-up` runs the image on this host on `0.0.0.0:18080` with all modules (`make test-down` stops it).
 - `make image` builds the production image. Deploying to TrueNAS: `docs/SPEC.md` §11.6.
 - `.github/scripts/check-index.sh` runs the docs index check, the same one CI runs.

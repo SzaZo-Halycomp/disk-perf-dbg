@@ -103,6 +103,31 @@ type FirebirdConfig struct {
 	Password string `yaml:"-"`
 }
 
+// String returns the module-specific key as a string, or def when it is
+// missing or not a string.
+func (m ModuleConfig) String(key, def string) string {
+	if v, ok := m.Extra[key].(string); ok {
+		return v
+	}
+	return def
+}
+
+// Int returns the module-specific key as an int, or def when it is missing
+// or not a whole number.
+func (m ModuleConfig) Int(key string, def int) int {
+	switch v := m.Extra[key].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		if v == float64(int(v)) {
+			return int(v)
+		}
+	}
+	return def
+}
+
 // Module returns the configuration of the named module and whether the
 // configuration mentions it.
 func (c *Config) Module(name string) (ModuleConfig, bool) {

@@ -98,6 +98,14 @@ func (s *Store) ActiveRun(ctx context.Context) (Run, bool, error) {
 	return r, true, nil
 }
 
+// ActiveRunID returns the id of the active run, or 0 when there is none
+// (or it cannot be read). For tagging module event rows.
+func (s *Store) ActiveRunID(ctx context.Context) int64 {
+	var id int64
+	_ = s.db.QueryRowContext(ctx, "SELECT id FROM run WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1").Scan(&id)
+	return id
+}
+
 // ListRuns returns the newest runs first, at most limit.
 func (s *Store) ListRuns(ctx context.Context, limit int) ([]Run, error) {
 	rows, err := s.db.QueryContext(ctx,

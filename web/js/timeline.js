@@ -9,6 +9,11 @@
   const STORE_KEY = "fbmon.timeline.charts";
   const RANGE_KEY = "fbmon.timeline.range";
   const MAX_DEFAULT_CHARTS = 12;
+  // Shown first when the user has not picked charts: the bottleneck signals.
+  const DEFAULT_CHARTS = [
+    "fsync.max_ms", "disk.f_await_ms", "disk.w_await_ms", "disk.util_pct", "psi.some_pct",
+    "cpu.iowait_pct", "disk.w_s", "disk.aqu_sz", "cpu.user_pct", "mem.used_pct", "demo.sine",
+  ];
   const PALETTE = ["#2f6fd6", "#e8590c", "#2b8a3e", "#ae3ec9", "#f08c00", "#0c8599", "#c2255c", "#5c940d"];
 
   let state = null; // per mount
@@ -25,7 +30,9 @@
       const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
       if (Array.isArray(saved)) return new Set(saved.filter((n) => names.includes(n)));
     } catch (_) { /* ignore */ }
-    return new Set(names.slice(0, MAX_DEFAULT_CHARTS));
+    const preferred = DEFAULT_CHARTS.filter((n) => names.includes(n));
+    const rest = names.filter((n) => !preferred.includes(n));
+    return new Set([...preferred, ...rest].slice(0, MAX_DEFAULT_CHARTS));
   }
 
   function saveChoice(set) { localStorage.setItem(STORE_KEY, JSON.stringify([...set])); }
@@ -163,7 +170,7 @@
       if (!byName.has(m.name)) byName.set(m.name, { unit: m.unit, idx: [] });
       byName.get(m.name).idx.push(i);
     });
-    for (const name of [...byName.keys()].sort()) {
+    for (const name of chartOrder([...byName.keys()])) {
       const g = byName.get(name);
       const [xs, ys] = chartData(set, g.idx);
       const box = h("div", { class: "chart" },
@@ -173,6 +180,12 @@
       plot.setScale("x", { min: rng.from / 1000, max: rng.to / 1000 });
       s.plots.push(plot);
     }
+  }
+
+  // chartOrder puts the bottleneck signals first, then the rest by name.
+  function chartOrder(names) {
+    const rank = (n) => { const i = DEFAULT_CHARTS.indexOf(n); return i < 0 ? DEFAULT_CHARTS.length : i; };
+    return names.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   }
 
   // chartData picks the buckets where any series of one chart has a value

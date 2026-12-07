@@ -19,7 +19,7 @@ else
 GO = CGO_ENABLED=0 go
 endif
 
-.PHONY: build test lint fmt tidy run image dev-up dev-down compose-check scenario
+.PHONY: build test lint fmt tidy run image test-up test-down dev-up dev-down compose-check scenario
 
 $(GO_CACHE):
 	@mkdir -p $@
@@ -40,10 +40,32 @@ fmt: | $(GO_CACHE)
 tidy: | $(GO_CACHE)
 	$(GO) mod tidy
 
-# Run locally on :8080 with the data in ./deploy/dev/data.
+# Run the binary locally with the data in ./deploy/dev/data.
+RUN_LISTEN ?= 0.0.0.0:8080
 run: build
-	FBMON_DB_PATH=deploy/dev/data/fbmon.db FBMON_LISTEN=127.0.0.1:8080 \
+	FBMON_DB_PATH=deploy/dev/data/fbmon.db FBMON_LISTEN=$(RUN_LISTEN) \
 	  ./bin/fbmon -config deploy/dev/config/fbmon.yaml
+
+# Test environment: the image with the host's /proc and /sys, a probe dir and
+# deploy/test.fbmon.yaml, reachable from the LAN on port TEST_PORT (no login:
+# use it on a trusted network only). Data stays in deploy/dev/test/ across runs.
+TEST_BIND ?= 0.0.0.0
+TEST_PORT ?= 18080
+TEST_DIR   = $(CURDIR)/deploy/dev/test
+test-up: image
+	@mkdir -p $(TEST_DIR)/config $(TEST_DIR)/data $(TEST_DIR)/probe
+	@chmod 777 $(TEST_DIR)/config  # the container (root) saves module switches here
+	@[ -f $(TEST_DIR)/config/fbmon.yaml ] || cp deploy/test.fbmon.yaml $(TEST_DIR)/config/fbmon.yaml
+	-@docker rm -f fbmon-test >/dev/null 2>&1
+	docker run -d --name fbmon-test --restart unless-stopped \
+	  -p $(TEST_BIND):$(TEST_PORT):8080 \
+	  -v $(TEST_DIR)/config:/config -v $(TEST_DIR)/data:/data \
+	  -v /proc:/host/proc:ro -v /sys:/host/sys:ro -v $(TEST_DIR)/probe:/probe \
+	  $(IMAGE)
+	@echo "fbmon test environment: http://$$(hostname -I | awk '{print $$1}'):$(TEST_PORT)/"
+
+test-down:
+	-docker rm -f fbmon-test
 
 image:
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) -f deploy/Dockerfile .
