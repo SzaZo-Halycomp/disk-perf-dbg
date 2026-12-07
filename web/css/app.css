@@ -162,6 +162,8 @@ table.plain { width: 100%; border-collapse: collapse; }
 table.plain th, table.plain td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 table.plain th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
 table.plain td.num { font-variant-numeric: tabular-nums; }
+table.plain.kv { width: auto; margin-top: 12px; }
+table.plain.kv th { text-transform: none; font-size: 13px; letter-spacing: 0; padding-right: 24px; }
 
 .state-ok { color: var(--ok); }
 .state-bad { color: var(--bad); }

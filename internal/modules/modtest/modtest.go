@@ -120,3 +120,19 @@ func CopyDir(t *testing.T, src, dst string) {
 
 // Near reports whether got is within tol of want.
 func Near(got, want, tol float64) bool { return got >= want-tol && got <= want+tol }
+
+// LiveFirebird returns a config with a firebird section for the dev server
+// named by FBMON_TEST_FB_HOST (database FBMON_TEST_FB_DB, password from
+// FB_PASSWORD) plus extra yml, or skips the test when it is not set.
+func LiveFirebird(t *testing.T, extra string) *core.Config {
+	t.Helper()
+	host := os.Getenv("FBMON_TEST_FB_HOST")
+	if host == "" {
+		t.Skip("no live Firebird: set FBMON_TEST_FB_HOST (and FB_PASSWORD, FBMON_TEST_FB_DB)")
+	}
+	db := os.Getenv("FBMON_TEST_FB_DB")
+	if db == "" {
+		db = "/var/lib/firebird/data/test.fdb"
+	}
+	return Config(t, "firebird:\n  host: "+host+"\n  database: "+db+"\n"+extra)
+}

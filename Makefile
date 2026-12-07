@@ -14,12 +14,18 @@ ifeq ($(shell command -v go 2>/dev/null),)
 GO = docker run --rm -u $(shell id -u):$(shell id -g) \
 	-v $(CURDIR):/src -w /src -v $(GO_CACHE):/cache \
 	-e HOME=/tmp -e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod -e GOPATH=/cache/gopath \
-	-e CGO_ENABLED=0 $(GO_IMAGE) go
+	-e CGO_ENABLED=0 $(GO_EXTRA) $(GO_IMAGE) go
+# The dev Firebird as seen from the Go container.
+FB_TEST_HOST ?= host.docker.internal
+FB_TEST_ENV = --add-host host.docker.internal:host-gateway \
+	-e FBMON_TEST_FB_HOST=$(FB_TEST_HOST) -e FB_PASSWORD=$(FB_TEST_PASSWORD)
 else
-GO = CGO_ENABLED=0 go
+GO = CGO_ENABLED=0 $(GO_EXTRA) go
+FB_TEST_HOST ?= 127.0.0.1
+FB_TEST_ENV = FBMON_TEST_FB_HOST=$(FB_TEST_HOST) FB_PASSWORD=$(FB_TEST_PASSWORD)
 endif
 
-.PHONY: build test lint fmt tidy run image test-up test-down dev-up dev-down compose-check scenario
+.PHONY: build test lint fmt tidy run image test-fb fb-tests test-up test-down dev-up dev-down compose-check scenario
 
 $(GO_CACHE):
 	@mkdir -p $@
@@ -52,13 +58,25 @@ run: build
 TEST_BIND ?= 0.0.0.0
 TEST_PORT ?= 18080
 TEST_DIR   = $(CURDIR)/deploy/dev/test
+# test-fb runs the tests against the dev Firebird 5 (live tests included).
+FB_TEST_PASSWORD ?= masterkey
+test-fb: | $(GO_CACHE)
+	docker compose -f deploy/docker-compose.dev.yml up -d --wait firebird
+	docker exec fb-dev rm -f /var/lib/firebird/data/fbmon_probe_test.fdb
+	$(MAKE) --no-print-directory GO_EXTRA='$(FB_TEST_ENV)' fb-tests
+
+fb-tests: | $(GO_CACHE)
+	$(GO) test -count=1 ./internal/firebird/ ./internal/modules/fbheader/ ./internal/modules/fbmon/ ./internal/modules/fbprobe/
+
 test-up: image
 	@mkdir -p $(TEST_DIR)/config $(TEST_DIR)/data $(TEST_DIR)/probe
 	@chmod 777 $(TEST_DIR)/config  # the container (root) saves module switches here
 	@[ -f $(TEST_DIR)/config/fbmon.yaml ] || cp deploy/test.fbmon.yaml $(TEST_DIR)/config/fbmon.yaml
+	$(DEV_COMPOSE) up -d firebird
 	-@docker rm -f fbmon-test >/dev/null 2>&1
 	docker run -d --name fbmon-test --restart unless-stopped \
 	  -p $(TEST_BIND):$(TEST_PORT):8080 \
+	  --add-host host.docker.internal:host-gateway -e FB_PASSWORD=$(FB_TEST_PASSWORD) \
 	  -v $(TEST_DIR)/config:/config -v $(TEST_DIR)/data:/data \
 	  -v /proc:/host/proc:ro -v /sys:/host/sys:ro -v $(TEST_DIR)/probe:/probe \
 	  $(IMAGE)

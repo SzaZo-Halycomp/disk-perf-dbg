@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -97,6 +98,9 @@ type FirebirdConfig struct {
 	User        string `yaml:"user"`
 	PasswordEnv string `yaml:"password_env"`
 	Bin         string `yaml:"bin"`
+	Role        string `yaml:"role,omitempty"`
+	WireCrypt   string `yaml:"wire_crypt,omitempty"`  // enabled (default) | disabled | required
+	AuthPlugin  string `yaml:"auth_plugin,omitempty"` // Srp256 (default) | Srp | Legacy_Auth
 
 	// Password is read from the environment variable named by PasswordEnv.
 	// It is never written to YAML or logs.
@@ -234,6 +238,12 @@ func (f *FirebirdConfig) applyDefaults() {
 	if f.Bin == "" {
 		f.Bin = "/opt/firebird/bin"
 	}
+	if f.WireCrypt == "" {
+		f.WireCrypt = "enabled"
+	}
+	if f.AuthPlugin == "" {
+		f.AuthPlugin = "Srp256"
+	}
 }
 
 // Environment overrides. Secrets never live in the YAML: only the name of
@@ -300,8 +310,20 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("modules.%s: set both light and detailed, or neither", name))
 		}
 	}
-	if c.Firebird != nil && (c.Firebird.Port < 1 || c.Firebird.Port > 65535) {
-		errs = append(errs, fmt.Errorf("firebird.port %d is out of range", c.Firebird.Port))
+	if fb := c.Firebird; fb != nil {
+		if fb.Port < 1 || fb.Port > 65535 {
+			errs = append(errs, fmt.Errorf("firebird.port %d is out of range", fb.Port))
+		}
+		switch strings.ToLower(fb.WireCrypt) {
+		case "enabled", "disabled", "required", "true", "false":
+		default:
+			errs = append(errs, fmt.Errorf("firebird.wire_crypt %q: want enabled, disabled or required", fb.WireCrypt))
+		}
+		switch fb.AuthPlugin {
+		case "Srp256", "Srp", "Legacy_Auth":
+		default:
+			errs = append(errs, fmt.Errorf("firebird.auth_plugin %q: want Srp256, Srp or Legacy_Auth", fb.AuthPlugin))
+		}
 	}
 	return errors.Join(errs...)
 }

@@ -122,6 +122,7 @@ notifications, `/metrics` endpoint, server-side PDF.
 ```bash
 make test          # go test ./...
 make lint          # go vet + staticcheck
+make test-fb       # Firebird tests incl. live ones against the dev firebird:5 (fb-dev)
 make dev-up        # docker compose -f deploy/docker-compose.dev.yml up -d (firebird:5 + fbmon + loadgen)
 make scenario S=slowdisk|netdelay|lockwait|longtx|noindex
 make image         # build production image

@@ -228,3 +228,12 @@ func TestEventsAPI(t *testing.T) {
 	e.do("GET", "/api/events/mark", "", 404, nil) // SQL table names are not ids
 	e.do("GET", "/api/events/marks?limit=x", "", 400, nil)
 }
+
+func TestFirebirdTestWithoutConfig(t *testing.T) {
+	e := newAPIEnv(t)
+	var got firebirdTestResponse
+	e.do("POST", "/api/firebird/test", "", 200, &got)
+	if got.OK || got.Error != "no firebird configured" || got.Server != nil {
+		t.Errorf("%+v", got)
+	}
+}

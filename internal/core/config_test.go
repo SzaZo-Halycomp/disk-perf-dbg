@@ -78,7 +78,7 @@ func TestPartialSectionKeepsDefaults(t *testing.T) {
 
 func TestFirebirdSectionAndSecret(t *testing.T) {
 	t.Setenv("MY_FB_PW", "s3cret")
-	cfg, err := ParseConfig([]byte("firebird:\n  host: firebird\n  password_env: MY_FB_PW\n"))
+	cfg, err := ParseConfig([]byte("firebird:\n  host: firebird\n  database: /db/x.fdb\n  password_env: MY_FB_PW\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,8 @@ func TestValidation(t *testing.T) {
 		"bad log level":          "server:\n  log_level: loud\n",
 		"retention order":        "storage:\n  raw_retention_days: 30\n  rollup_retention_days: 7\n",
 		"one interval only":      "modules:\n  newmod: { light: 5s }\n",
-		"firebird port":          "firebird:\n  port: 70000\n",
+		"firebird port":          "firebird:\n  host: h\n  database: d\n  port: 70000\n",
+		"firebird wire crypt":    "firebird:\n  host: h\n  database: d\n  wire_crypt: maybe\n",
 	}
 	for name, yml := range cases {
 		t.Run(name, func(t *testing.T) {

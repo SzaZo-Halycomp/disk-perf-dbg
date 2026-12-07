@@ -15,6 +15,7 @@ import (
 	_ "time/tzdata" // TZ works in a minimal image too
 
 	"fbmon/internal/core"
+	"fbmon/internal/firebird"
 	"fbmon/internal/modules"
 	"fbmon/internal/store"
 	"fbmon/internal/web"
@@ -70,8 +71,11 @@ func run() int {
 	}
 	defer st.Close()
 
+	fb := firebird.NewClient(cfg) // nil without a firebird section
+	defer fb.Close()
+
 	reg := core.NewRegistry()
-	for _, m := range modules.All(cfg) {
+	for _, m := range modules.All(cfg, fb) {
 		if err := reg.Register(m); err != nil {
 			log.Error("module registry", "err", err)
 			return 1
@@ -94,13 +98,14 @@ func run() int {
 	}
 
 	srv := web.New(cfg.Server.Listen, web.Deps{
-		Store:   st,
-		Manager: mgr,
-		Runs:    runs,
-		Clock:   core.SystemClock,
-		Log:     log,
-		Static:  webfiles.Files,
-		Version: version,
+		Store:    st,
+		Manager:  mgr,
+		Runs:     runs,
+		Firebird: fb,
+		Clock:    core.SystemClock,
+		Log:      log,
+		Static:   webfiles.Files,
+		Version:  version,
 	})
 	ln, err := srv.Listen()
 	if err != nil {
