@@ -39,7 +39,8 @@ type Stall struct {
 }
 
 // Open is a request still waiting for its response longer than the stall
-// threshold (reported once per request, while it is still open).
+// threshold: reported when it passes the threshold and then every
+// OpenRepeat while it is still waiting, so an ongoing hang stays visible.
 type Open struct {
 	Key   FlowKey
 	Start time.Time
@@ -63,18 +64,18 @@ type dirState struct {
 }
 
 type flow struct {
-	key       FlowKey
-	c2s, s2c  dirState
-	lastSeen  time.Time
-	reqAt     time.Time // first unanswered client payload; zero when none
-	reqBytes  int
-	reported  bool      // the open request was reported as Open
-	lastC2S   time.Time // last client payload
-	respAt    time.Time // last server payload while the client has not spoken since
-	respBytes int
-	closed    bool
-	poll      bool      // a Services API long-poll connection (see isPollResponse)
-	held      *heldResp // a poll-like response waiting for the next one to decide
+	key        FlowKey
+	c2s, s2c   dirState
+	lastSeen   time.Time
+	reqAt      time.Time // first unanswered client payload; zero when none
+	reqBytes   int
+	reportedAt time.Time // when the open request was last reported as Open
+	lastC2S    time.Time // last client payload
+	respAt     time.Time // last server payload while the client has not spoken since
+	respBytes  int
+	closed     bool
+	poll       bool      // a Services API long-poll connection (see isPollResponse)
+	held       *heldResp // a poll-like response waiting for the next one to decide
 }
 
 // heldResp is a response that looked like a service poll answer: counted
@@ -250,7 +251,7 @@ func (t *Tracker) Add(p Packet) []Stall {
 			f.reqAt = time.Time{} // the small one was not awaited
 		}
 		if f.reqAt.IsZero() {
-			f.reqAt, f.reqBytes, f.reported = p.TS, 0, false
+			f.reqAt, f.reqBytes, f.reportedAt = p.TS, 0, time.Time{}
 		}
 		f.reqBytes += p.Payload
 		f.lastC2S = p.TS
@@ -308,7 +309,8 @@ func (t *Tracker) measure(st *ClientStats, ms float64, stall *Stall, out []Stall
 }
 
 // OpenStalls returns requests that have waited longer than the stall
-// threshold at now and were not reported yet, and drops idle flows.
+// threshold at now (first at the threshold, then every OpenRepeat while
+// they still wait), and drops idle flows.
 func (t *Tracker) OpenStalls(now time.Time) []Open {
 	var out []Open
 	for k, f := range t.flows {
@@ -320,13 +322,17 @@ func (t *Tracker) OpenStalls(now time.Time) []Open {
 		if f.reqBytes <= pollMaxBytes && wait < pollTimeout+pollTol {
 			wait = pollTimeout + pollTol // could be a poll about to be answered
 		}
-		if !f.reqAt.IsZero() && !f.reported && !f.poll && f.reqBytes > deferredMaxBytes && t.cfg.Stall > 0 && now.Sub(f.reqAt) > wait {
-			f.reported = true
+		if !f.reqAt.IsZero() && !f.poll && f.reqBytes > deferredMaxBytes && t.cfg.Stall > 0 && now.Sub(f.reqAt) > wait &&
+			(f.reportedAt.IsZero() || now.Sub(f.reportedAt) >= OpenRepeat) {
+			f.reportedAt = now
 			out = append(out, Open{Key: k, Start: f.reqAt, Bytes: f.reqBytes})
 		}
 	}
 	return out
 }
+
+// OpenRepeat is how often a request still waiting is reported again.
+const OpenRepeat = 5 * time.Second
 
 // Flows is the number of tracked flows.
 func (t *Tracker) Flows() int { return len(t.flows) }

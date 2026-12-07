@@ -365,10 +365,9 @@ func (m *Module) Collect(ctx context.Context, profile core.Profile) error {
 	if err != nil {
 		return err
 	}
-	if len(s.Clients) > 0 {
-		m.env.Bus.Publish(core.Event{Topic: "clients.seen", TS: ts, Module: "tcp-stats",
-			Data: map[string]any{"ips": s.Clients}})
-	}
+	// An empty list too: the clients that left must not be pinged any more.
+	m.env.Bus.Publish(core.Event{Topic: "clients.seen", TS: ts, Module: "tcp-stats",
+		Data: map[string]any{"ips": s.Clients}})
 	if s.Retrans > 0 && !first {
 		m.env.Bus.Publish(core.Event{Topic: "tcp.retrans", TS: ts, Module: "tcp-stats",
 			Data: map[string]any{"retrans": s.Retrans, "clients": s.ClientRetrans}})

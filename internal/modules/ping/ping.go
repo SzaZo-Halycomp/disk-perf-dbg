@@ -198,8 +198,9 @@ type Result struct {
 }
 
 const (
-	echoGap  = 200 * time.Millisecond
-	parallel = 16
+	echoGap      = 200 * time.Millisecond
+	parallel     = 16
+	budgetMargin = 300 * time.Millisecond // left for storing the results
 )
 
 func (m *Module) pingOne(ctx context.Context, target string) Result {
@@ -213,6 +214,13 @@ func (m *Module) pingOne(ctx context.Context, target string) Result {
 	p.Count = m.count
 	p.Interval = echoGap
 	p.Timeout = time.Duration(m.count)*echoGap + 2*time.Second
+	// Stay within the cycle's budget: a target that does not answer counts
+	// as loss instead of failing the whole cycle (and the other targets).
+	if dl, ok := ctx.Deadline(); ok {
+		if left := time.Until(dl) - budgetMargin; left < p.Timeout {
+			p.Timeout = max(left, time.Duration(m.count-1)*echoGap+100*time.Millisecond)
+		}
+	}
 	if err := p.RunWithContext(ctx); err != nil {
 		r.Err = err
 		return r

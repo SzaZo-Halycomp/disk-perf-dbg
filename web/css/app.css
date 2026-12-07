@@ -11,6 +11,7 @@
   --warn: #b26a00;
   --accent: #2f6fd6;
   --mark: #c62828;
+  --incident: #c628281f;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -26,6 +27,7 @@
     --warn: #f0a640;
     --accent: #6ea0ff;
     --mark: #ff6b6b;
+    --incident: #ef535029;
   }
 }
 
@@ -89,6 +91,8 @@ nav a.active, nav a:hover { color: var(--text); background: var(--bg); }
 .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .profile { color: var(--muted); display: flex; gap: 6px; align-items: center; }
 .run-badge { color: var(--warn); font-weight: 600; white-space: nowrap; }
+.incident-badge { color: var(--bad); font-weight: 600; white-space: nowrap; text-decoration: none; }
+.incident-badge:hover { text-decoration: underline; }
 .mark-form { display: flex; gap: 4px; }
 .mark-form input { width: 190px; }
 .mark-form button { background: var(--mark); border-color: var(--mark); color: #fff; }
@@ -216,3 +220,16 @@ form.inline input[type="text"] { min-width: 220px; }
 .tabulator .row-action { padding: 0 8px; font-size: 12px; }
 
 footer { padding: 8px 16px; color: var(--muted); font-size: 12px; text-align: right; }
+
+/* Incidents */
+
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: var(--bg); }
+.summary { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+.page-head a { white-space: nowrap; }
+.event-card summary { cursor: pointer; }
+.event-card table { margin-top: 8px; }
+.scroll-x { overflow-x: auto; }
+table.plain.compact th, table.plain.compact td { padding: 4px 8px; font-size: 12px; }
+pre.cell-text { margin: 0; max-height: 320px; overflow: auto; font-size: 11px; white-space: pre; }
+h2 { font-size: 16px; margin: 18px 0 8px; }

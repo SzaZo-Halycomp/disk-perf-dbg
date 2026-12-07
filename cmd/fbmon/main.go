@@ -102,15 +102,23 @@ func run() int {
 		return 1
 	}
 
+	// Incident detection (SPEC §4.3): listens on the bus from now on.
+	detector := core.NewDetector(st, bus, mgr.Scheduler(), core.SystemClock, log, cfg.Incidents, mgr.Snapshot)
+	if err := detector.Recover(ctx); err != nil {
+		log.Error("cannot close incidents left open", "err", err)
+	}
+	go detector.Run(ctx)
+
 	srv := web.New(cfg.Server.Listen, web.Deps{
-		Store:    st,
-		Manager:  mgr,
-		Runs:     runs,
-		Firebird: fb,
-		Clock:    core.SystemClock,
-		Log:      log,
-		Static:   webfiles.Files,
-		Version:  version,
+		Store:     st,
+		Manager:   mgr,
+		Runs:      runs,
+		Incidents: detector,
+		Firebird:  fb,
+		Clock:     core.SystemClock,
+		Log:       log,
+		Static:    webfiles.Files,
+		Version:   version,
 	})
 	ln, err := srv.Listen()
 	if err != nil {

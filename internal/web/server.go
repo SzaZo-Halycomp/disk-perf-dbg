@@ -21,6 +21,8 @@ type Deps struct {
 	Store   *store.Store
 	Manager *core.Manager
 	Runs    *core.Runs
+	// Incidents is the incident detector; nil in tests that do not need it.
+	Incidents *core.Detector
 	// Firebird is the shared client; nil when no firebird section is configured.
 	Firebird *firebird.Client
 	Clock    core.Clock

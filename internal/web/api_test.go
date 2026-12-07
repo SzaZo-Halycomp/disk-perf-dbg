@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -55,7 +56,12 @@ func newAPIEnv(t *testing.T) *apiEnv {
 		"index.html": {Data: []byte("<!DOCTYPE html><title>fbmon</title>")},
 		"mark.html":  {Data: []byte("<!DOCTYPE html><title>fbmon mark</title>")},
 	}
-	srv := New("127.0.0.1:0", Deps{Store: st, Manager: mgr, Runs: runs, Clock: core.SystemClock,
+	det := core.NewDetector(st, bus, mgr.Scheduler(), core.SystemClock, log, cfg.Incidents, nil)
+	dctx, stopDet := context.WithCancel(context.Background())
+	detDone := make(chan struct{})
+	go func() { det.Run(dctx); close(detDone) }()
+	t.Cleanup(func() { stopDet(); <-detDone })
+	srv := New("127.0.0.1:0", Deps{Store: st, Manager: mgr, Runs: runs, Incidents: det, Clock: core.SystemClock,
 		Log: log, Static: static, Version: "test"})
 	return &apiEnv{t: t, srv: srv, st: st, mgr: mgr}
 }
@@ -236,4 +242,36 @@ func TestFirebirdTestWithoutConfig(t *testing.T) {
 	if got.OK || got.Error != "no firebird configured" || got.Server != nil {
 		t.Errorf("%+v", got)
 	}
+}
+
+func TestIncidentsAPI(t *testing.T) {
+	e := newAPIEnv(t)
+	time.Sleep(20 * time.Millisecond) // the detector has subscribed
+	var st statusResponse
+	e.do("GET", "/api/status", "", http.StatusOK, &st)
+	if st.Incident != nil {
+		t.Fatalf("incident before any trigger: %+v", st.Incident)
+	}
+	var m store.Mark
+	e.do("POST", "/api/marks", `{"note":"Hang at reception"}`, http.StatusCreated, &m)
+	deadline := time.Now().Add(2 * time.Second)
+	for st.Incident == nil && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		e.do("GET", "/api/status", "", http.StatusOK, &st)
+	}
+	if st.Incident == nil || st.Incident.Summary != "mark “Hang at reception”" || st.Profile != core.ProfileDetailed {
+		t.Fatalf("status after a hang mark: %+v", st)
+	}
+	var list []store.Incident
+	e.do("GET", "/api/incidents", "", http.StatusOK, &list)
+	if len(list) != 1 || list[0].ID != st.Incident.ID || !list[0].Open() {
+		t.Fatalf("list %+v", list)
+	}
+	var one incidentResponse
+	e.do("GET", fmt.Sprintf("/api/incidents/%d", list[0].ID), "", http.StatusOK, &one)
+	if one.OpenedAt != m.TS || one.From != m.TS-120000 || one.To < m.TS+120000 || len(one.Triggers) != 1 {
+		t.Errorf("detail %+v", one)
+	}
+	e.do("GET", "/api/incidents/999", "", http.StatusNotFound, nil)
+	e.do("GET", "/api/incidents/x", "", http.StatusBadRequest, nil)
 }

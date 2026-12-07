@@ -132,6 +132,36 @@ extra snapshot** in every module (MON$ full, full lock dump, `ss`), record the
 incident window. Incident closes when no trigger fired for 30 s.
 Stored: id, opened_at, closed_at, triggers (JSON), max values, linked run.
 
+How it works:
+
+- The detector (`internal/core/incidents.go`) listens on the event bus. Trigger
+  events: `net.stall` / `net.stall_open` (`duration_ms` / `waiting_ms`),
+  `probe.commit_slow` / `probe.connect_slow` (`ms`), `probe.fsync_slow`
+  (`latency_ms`), `fb.long_statement` (`duration_ms` of the longest statement,
+  from fb-mon), `locks.pending` (`samples` = consecutive samples with waiting
+  owners, from fb-locks) and `mark.keyword`. Each is compared with
+  `incidents.thresholds`.
+- A hang still going on keeps the incident open: net-latency reports a request
+  still unanswered after `stall_ms` and again every 5 s; fb-probe publishes a
+  connect (+ `SELECT 1`) or commit step still running past its threshold, again
+  every 5 s, and a step that timed out or failed after its threshold.
+- `opened_at` is when the problem began (the event's time: the start of the
+  request, step or statement), not when it was detected; `closed_at` is the last
+  trigger's time. A trigger keeps the detailed profile for `burst_minutes` from
+  that trigger on.
+- On open, every polling module runs one extra cycle at once (`Scheduler.Kick`:
+  MON$ tables, `ss`-like socket list, lock header) and modules with an extra
+  snapshot take it (fb-locks: `fb_lock_print -a` into `fb_lock_dump` with the
+  incident id).
+- Per trigger kind the incident keeps: count, first and last time, worst value
+  and where it was seen (client, process), threshold, whether it is still going
+  on, last error message. `summary` lists the kinds by how far they went over
+  their threshold. An incident left open by a restart is closed at its last
+  trigger.
+- Bus events `incident.opened` and `incident.closed`. API: `GET /api/incidents?from&to`,
+  `GET /api/incidents/{id}` (with the detail page's range, ±2 min), and the open
+  incident in `GET /api/status`.
+
 ### 4.4 Retention & rollups
 
 - Raw detail: 14 days (configurable).
@@ -212,7 +242,11 @@ min/avg/max/p95 latency. Prereq: `probe_dir` mounted read-write. Metrics + event
     payload − time of the first unanswered client payload;
   - **client think time** = first client payload after a server payload − that
     server payload time (long values = PTS/PC busy, not the server); main port only
-    (on the event port the server pushes and the client answers);
+    (on the event port the server pushes and the client answers). Every idle
+    connection makes one, so these events are stored only around incidents and
+    marks: while an incident is open, 2 min after it closes or after a mark, and
+    the ones that ended up to 2 min before an incident opened or a mark was set
+    (buffered until then). `net.client_gap` is still published for each;
   - bytes per direction, packets, RST/FIN, retransmissions (seq already seen).
 - **Services API long-polls are not measured.** A service client (fb-trace, gbak or
   nbackup through the service manager, other monitors) reads with
@@ -239,7 +273,8 @@ min/avg/max/p95 latency. Prereq: `probe_dir` mounted read-write. Metrics + event
   response > `stall_ms` (default 1000) and client think time > `client_gap_ms`
   (default 5000): ts, client ip, port, direction, duration, bytes before/after.
   A request still unanswered after `stall_ms` is published at once
-  (`net.stall_open`), before its response arrives. Metrics every 10 s per port:
+  (`net.stall_open`), before its response arrives, and again every 5 s while it
+  waits. Metrics every 10 s per port:
   requests/s, response avg/p95/max, retransmits/s, resets; max response per client.
   **Never stores payload.** Optional (later): last 60 s ring of packet headers
   (time, direction, length, flags) dumped to the incident record.
@@ -571,7 +606,8 @@ Single-page app, dark/light theme, English. Top bar: current profile
 | **Dashboard** | Live tiles: max server response (1 min), probe commit, fsync p95, disk f_await worst device, PSI io, open transactions & oldest age, gap, lock pending, connected clients (3050/8100 per IP). Red when over threshold. Last 10 incidents. |
 | **Timeline** | Time-range picker (last 15 m / 1 h / 24 h / run / custom). Stacked uPlot charts with shared cursor: response time, probe commit/fsync, disk f_await/util per device, PSI, tps & gap, lock rates, network RTT/retrans. Marks and incidents drawn as vertical lines/bands; click → detail drawer. Chart set configurable. |
 | **Events** | Tabs: incidents · marks · slow statements · trace events · transactions · attachments · network stalls · TCP connections · ZFS txg · SMART · TrueNAS jobs · firebird.log · config changes. Tabulator tables: global search, column filters, sort, column chooser, CSV export, "show on timeline". |
-| **Incident detail** | Everything ±2 min around one incident: mini timeline, triggers, MON$ snapshot, lock dump, stalls, verdicts. "Generate report" button. |
+| **Incidents** | List of incidents in a range (open ones marked), each linking to its detail page. The top bar shows the open incident. |
+| **Incident detail** | Everything ±2 min around one incident: triggers, every module's event rows (MON$ snapshots, lock dump, stalls, trace, …) and every metric chart with the incident shaded. Verdicts and the "Generate report" button come with the report engine (M7). |
 | **Runs** | List, start/stop, rename, notes, keep flag, compare two runs (side-by-side percentiles). |
 | **Reports** | Generate for run/incident/range; list; open HTML; download ZIP. |
 | **Modules** | Each module: enabled toggle, available/unavailable + reason, last collect time, last error, intervals. Changes saved to YAML and applied live. |

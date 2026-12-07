@@ -402,3 +402,30 @@ func (d *Duration) UnmarshalText(b []byte) error {
 	*d = Duration(v)
 	return err
 }
+
+// Snapshot runs the extra incident snapshot of every running module that
+// takes one (Snapshotter), in parallel, each within CheckTimeout.
+func (m *Manager) Snapshot(ctx context.Context, incidentID int64) {
+	m.mu.Lock()
+	var snaps []Module
+	for _, mod := range m.reg.Modules() {
+		if _, ok := mod.(Snapshotter); ok && m.running[mod.Name()] {
+			snaps = append(snaps, mod)
+		}
+	}
+	m.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, mod := range snaps {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := m.withTimeout(ctx, func(cctx context.Context) error {
+				return mod.(Snapshotter).Snapshot(cctx, incidentID)
+			})
+			if err != nil {
+				m.log.Warn("incident snapshot failed", "module", mod.Name(), "incident", incidentID, "err", err)
+			}
+		}()
+	}
+	wg.Wait()
+}
