@@ -35,8 +35,8 @@ func TestDefaultsMatchSpec(t *testing.T) {
 	if nl, _ := cfg.Module("net-latency"); nl.Light != 0 || nl.Extra["stall_ms"] != 1000 {
 		t.Errorf("net-latency default: %+v", nl)
 	}
-	if len(cfg.Modules) != 16 {
-		t.Errorf("got %d default modules, want 16", len(cfg.Modules))
+	if len(cfg.Modules) != 17 {
+		t.Errorf("got %d default modules, want 17 (16 from SPEC §8 + demo)", len(cfg.Modules))
 	}
 }
 

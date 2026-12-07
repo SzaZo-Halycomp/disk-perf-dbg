@@ -79,14 +79,23 @@ func run() int {
 	}
 	bus := core.NewBus()
 	mgr := core.NewManager(reg, st, cfg, bus, core.SystemClock, log)
+	mgr.SetPersist(func(module string, enabled bool) error {
+		return core.SetModuleEnabledInFile(*configPath, module, enabled)
+	})
+	runs := core.NewRuns(st, mgr.Scheduler(), bus, core.SystemClock, log, cfg.Incidents.MarkKeyword)
 	if err := mgr.Start(ctx); err != nil {
 		log.Error("cannot start modules", "err", err)
 		return 1
 	}
 
+	if err := runs.Resume(ctx); err != nil {
+		log.Error("cannot resume active run", "err", err)
+	}
+
 	srv := web.New(cfg.Server.Listen, web.Deps{
 		Store:   st,
 		Manager: mgr,
+		Runs:    runs,
 		Clock:   core.SystemClock,
 		Log:     log,
 		Static:  webfiles.Files,

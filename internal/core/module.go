@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -16,6 +17,9 @@ const (
 	ProfileDetailed Profile = "detailed"
 )
 
+// ErrInvalidProfile is returned for a profile name other than light or detailed.
+var ErrInvalidProfile = errors.New("invalid profile")
+
 // Valid reports whether p is a known profile.
 func (p Profile) Valid() bool { return p == ProfileLight || p == ProfileDetailed }
 
@@ -27,7 +31,7 @@ type Module interface {
 	Describe() ModuleInfo // title, description, metrics, event tables
 	Migrations() []string // CREATE TABLE ... for its own tables, applied in order
 	Check(ctx context.Context) PrereqResult
-	Start(ctx context.Context, env ModuleEnv) error
+	Start(ctx context.Context, env ModuleEnv) error // may be called again after Stop
 	Stop(ctx context.Context) error
 	Collect(ctx context.Context, profile Profile) error // polling modules only
 	Rules() []Rule
@@ -36,24 +40,24 @@ type Module interface {
 
 // ModuleInfo describes a module for the UI and the report.
 type ModuleInfo struct {
-	Title       string
-	Description string
-	Metrics     []MetricInfo
-	EventTables []string
+	Title       string             `json:"title"`
+	Description string             `json:"description"`
+	Metrics     []MetricInfo       `json:"metrics,omitempty"`
+	EventTables []store.EventTable `json:"event_tables,omitempty"`
 
 	// Streaming modules run their own goroutine from Start and are never
 	// passed to the scheduler; Collect is not called.
-	Streaming bool
+	Streaming bool `json:"streaming"`
 
 	// Intervals used when the configuration does not set them.
-	DefaultLight    time.Duration
-	DefaultDetailed time.Duration
+	DefaultLight    time.Duration `json:"-"`
+	DefaultDetailed time.Duration `json:"-"`
 }
 
 type MetricInfo struct {
-	Name        string // "disk.f_await_ms"
-	Unit        string
-	Description string
+	Name        string `json:"name"` // "disk.f_await_ms"
+	Unit        string `json:"unit,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // PrereqResult is what Check found: available, or unavailable with a reason

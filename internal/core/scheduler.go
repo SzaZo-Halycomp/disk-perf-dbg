@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -50,6 +52,8 @@ type Scheduler struct {
 	burstUntil time.Time
 	changed    chan struct{} // closed and replaced when the profile may have changed
 	burstTimer *time.Timer
+	ctx        context.Context
+	loops      map[string]*loopHandle
 
 	skipped atomic.Uint64
 }
@@ -84,7 +88,7 @@ func (s *Scheduler) profileLocked() Profile {
 // SetProfile sets the base profile, for example when a run starts or stops.
 func (s *Scheduler) SetProfile(p Profile) error {
 	if !p.Valid() {
-		return fmt.Errorf("unknown profile %q", p)
+		return fmt.Errorf("%w: %q", ErrInvalidProfile, p)
 	}
 	s.mu.Lock()
 	s.base = p
@@ -128,27 +132,99 @@ func (s *Scheduler) watch() (Profile, <-chan struct{}) {
 // Skipped is the number of ticks skipped because the cycle before was still running.
 func (s *Scheduler) Skipped() uint64 { return s.skipped.Load() }
 
-// Run starts one loop per job and blocks until ctx is done and every running
-// cycle has returned.
-func (s *Scheduler) Run(ctx context.Context, jobs []Job) {
-	var wg sync.WaitGroup
-	for _, j := range jobs {
-		if j.Light <= 0 || j.Detailed <= 0 {
-			s.log.Error("scheduler: job has no interval, not scheduled", "job", j.Name)
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.loop(ctx, j)
-		}()
-	}
-	wg.Wait()
+// Start makes the scheduler ready for jobs. Their loops run until Stop, or
+// until ctx is done.
+func (s *Scheduler) Start(ctx context.Context) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ctx = ctx
+	s.loops = make(map[string]*loopHandle)
+}
+
+type loopHandle struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// Add starts the loop of j. The scheduler must be started, and job names
+// must be unique.
+func (s *Scheduler) Add(j Job) error {
+	if j.Light <= 0 || j.Detailed <= 0 {
+		return fmt.Errorf("job %s has no interval", j.Name)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx == nil {
+		return errors.New("scheduler not started")
+	}
+	if _, dup := s.loops[j.Name]; dup {
+		return fmt.Errorf("job %s already scheduled", j.Name)
+	}
+	lctx, cancel := context.WithCancel(s.ctx)
+	h := &loopHandle{cancel: cancel, done: make(chan struct{})}
+	s.loops[j.Name] = h
+	go func() {
+		defer close(h.done)
+		s.loop(lctx, j)
+	}()
+	return nil
+}
+
+// Remove stops the loop of the named job and waits until its running cycle,
+// if any, has returned. It reports whether the job was scheduled.
+func (s *Scheduler) Remove(name string) bool {
+	s.mu.Lock()
+	h, ok := s.loops[name]
+	delete(s.loops, name)
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	h.cancel()
+	<-h.done
+	return true
+}
+
+// Jobs returns the names of the scheduled jobs.
+func (s *Scheduler) Jobs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	names := make([]string, 0, len(s.loops))
+	for n := range s.loops {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Stop ends every loop and waits for the running cycles.
+func (s *Scheduler) Stop() {
+	s.mu.Lock()
+	loops := s.loops
+	s.loops = make(map[string]*loopHandle)
 	if s.burstTimer != nil {
 		s.burstTimer.Stop()
 	}
 	s.mu.Unlock()
+	for _, h := range loops {
+		h.cancel()
+	}
+	for _, h := range loops {
+		<-h.done
+	}
+}
+
+// Run schedules jobs and blocks until ctx is done and every running cycle
+// has returned.
+func (s *Scheduler) Run(ctx context.Context, jobs []Job) {
+	s.Start(ctx)
+	for _, j := range jobs {
+		if err := s.Add(j); err != nil {
+			s.log.Error("scheduler: job not scheduled", "job", j.Name, "err", err)
+		}
+	}
+	<-ctx.Done()
+	s.Stop()
 }
 
 func (s *Scheduler) loop(ctx context.Context, j Job) {

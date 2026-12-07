@@ -42,3 +42,4 @@ modules:
   fb-trace:      { enabled: true,  threshold_light_ms: 1000, threshold_detailed_ms: 200, commit_threshold_ms: 100, db_pattern: "%perimeter%", log_params: false }
   fb-locks:      { enabled: true,  light: 60s, detailed: 5s }
   fb-log:        { enabled: true,  light: 60s, detailed: 10s, path: /opt/firebird/firebird.log }
+  demo:          { enabled: false, light: 10s, detailed: 1s }   # test signal for the timeline

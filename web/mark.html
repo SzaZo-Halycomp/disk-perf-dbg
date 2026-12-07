@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fbmon mark</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; display: grid; place-items: center; min-height: 100vh; }
+  main { width: min(420px, 92vw); text-align: center; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 4px 0 16px; opacity: .7; font-size: 14px; }
+  input, button { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #8884; }
+  input { width: 100%; box-sizing: border-box; margin-bottom: 10px; }
+  button { width: 100%; background: #c62828; color: #fff; border: 0; font-weight: 600; cursor: pointer; }
+  #result { margin-top: 14px; min-height: 1.5em; font-size: 14px; }
+  .ok { color: #2e7d32; } .bad { color: #c62828; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Set a mark</h1>
+  <p>Press when the program hangs. fbmon records the time.<br>
+     Bookmark tip: <code>/mark?note=hang&amp;auto=1</code> sets the mark when the page opens.</p>
+  <form id="f">
+    <input id="note" type="text" maxlength="500" value="hang" autocomplete="off">
+    <button type="submit">Mark now</button>
+  </form>
+  <div id="result"></div>
+</main>
+<script>
+"use strict";
+(function () {
+  const form = document.getElementById("f");
+  const note = document.getElementById("note");
+  const result = document.getElementById("result");
+  const params = new URLSearchParams(location.search);
+  if (params.has("note")) note.value = params.get("note");
+
+  async function send() {
+    const ts = Date.now(); // the moment of the click, not of the request
+    result.textContent = "sending…";
+    result.className = "";
+    try {
+      const res = await fetch("api/marks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note: note.value, ts: ts, source: "mark-page" }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || res.statusText);
+      result.textContent = "Marked at " + new Date(body.ts).toLocaleTimeString();
+      result.className = "ok";
+    } catch (err) {
+      result.textContent = "Failed: " + err.message;
+      result.className = "bad";
+    }
+  }
+
+  form.addEventListener("submit", (e) => { e.preventDefault(); send(); });
+  if (params.get("auto") === "1") send();
+})();
+</script>
+</body>
+</html>
