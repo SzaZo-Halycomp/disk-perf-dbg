@@ -58,7 +58,8 @@ func fakeDaemon(t *testing.T) (*Client, *[]string) {
 			w.Write([]byte(`{"message":"No such container: ` + r.PathValue("name") + `"}`))
 			return
 		}
-		w.Write([]byte(`{"Id":"abc123","Name":"/fb","Config":{"Image":"firebirdsql/firebird:5"},"State":{"Running":true,"Pid":4242}}`))
+		w.Write([]byte(`{"Id":"abc123","Name":"/fb","Config":{"Image":"firebirdsql/firebird:5"},"State":{"Running":true,"Pid":4242},` +
+			`"HostConfig":{"NetworkMode":"pts_default"},"NetworkSettings":{"Networks":{"pts_default":{"NetworkID":"2b3c3d4a8a99f00d","IPAddress":"172.18.0.2"}}}}`))
 	})
 	mux.HandleFunc("POST /v1.41/containers/{name}/exec", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Cmd, Env []string }
@@ -97,7 +98,8 @@ func TestFakeDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	ct, err := c.Inspect(ctx, "fb")
-	if err != nil || !reflect.DeepEqual(ct, Container{ID: "abc123", Name: "fb", Image: "firebirdsql/firebird:5", Running: true, PID: 4242}) {
+	if err != nil || !reflect.DeepEqual(ct, Container{ID: "abc123", Name: "fb", Image: "firebirdsql/firebird:5", Running: true, PID: 4242,
+		NetworkMode: "pts_default", Networks: map[string]Network{"pts_default": {ID: "2b3c3d4a8a99f00d", IP: "172.18.0.2"}}}) {
 		t.Fatalf("inspect %+v %v", ct, err)
 	}
 	if _, err := c.Inspect(ctx, "nope"); !IsNotFound(err) || !strings.Contains(err.Error(), "No such container: nope") {
@@ -162,5 +164,14 @@ func TestLive(t *testing.T) {
 	}
 	if err != nil || !found {
 		t.Errorf("list: %v, %s found %v", err, name, found)
+	}
+}
+
+func TestBridgeInterface(t *testing.T) {
+	if got := BridgeInterface("pts_default", Network{ID: "2b3c3d4a8a99f00d"}); got != "br-2b3c3d4a8a99" {
+		t.Error(got)
+	}
+	if got := BridgeInterface("bridge", Network{ID: "whatever"}); got != "docker0" {
+		t.Error(got)
 	}
 }

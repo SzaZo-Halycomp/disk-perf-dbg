@@ -190,34 +190,82 @@ min/avg/max/p95 latency. Prereq: `probe_dir` mounted read-write. Metrics + event
 **net-latency** (sniffer, no payload stored)
 
 - Captures TCP on configured ports (default 3050, 8100) with AF_PACKET
-  (`github.com/google/gopacket/afpacket` + layers; verify CGO-free) on a configured
-  interface. **Pick one interface** (e.g. the Docker bridge or the host NIC) —
-  capturing on all interfaces duplicates packets (veth + bridge).
+  (`github.com/gopacket/gopacket/afpacket`, the maintained CGO-free fork) on a
+  configured interface. A kernel BPF filter keeps only TCP segments on those ports
+  and cuts each one after its headers (134 bytes), so no payload reaches fbmon.
+  **Pick one interface** (e.g. the Docker bridge or the host NIC) — capturing on
+  all interfaces duplicates packets (veth + bridge). `interface: auto` (default)
+  uses the host side of the Firebird container's veth: every packet to or from
+  Firebird crosses it once, including traffic from other containers on the same
+  bridge, which a capture on the bridge device does **not** see (the bridge switches
+  those frames between its ports; only traffic to or from the host reaches the
+  bridge device's tap). Finding the veth needs docker.sock, `pid: host` and
+  CAP_SYS_ADMIN; without the last two `auto` falls back to the bridge
+  (`br-<network id>` or `docker0`) and says so in the module's reason. `auto`
+  refuses a container on the host network or on several networks (set the interface
+  then), and is resolved again whenever the capture reopens (a re-created container
+  has a new veth). The same segment seen twice within 2 ms is dropped and counted
+  (`net.capture_dups`).
 - Per TCP flow (client ip:port ↔ server port) tracks payload-carrying packets only
   (ignore pure ACKs):
   - **server response time** = first server payload after an unanswered client
     payload − time of the first unanswered client payload;
   - **client think time** = first client payload after a server payload − that
-    server payload time (long values = PTS/PC busy, not the server);
+    server payload time (long values = PTS/PC busy, not the server); main port only
+    (on the event port the server pushes and the client answers);
   - bytes per direction, packets, RST/FIN, retransmissions (seq already seen).
-- Stores: per-minute per-client histograms (buckets 0–10 ms, …, >30 s) + count/max;
-  events for every server response > `stall_ms` (default 1000) and client think time
-  > `client_gap_ms` (default 5000): ts, client ip, port, direction, duration,
-  bytes before/after. **Never stores payload.** Optional: last 60 s ring of packet
-  headers (time, direction, length, flags) dumped to the incident record.
+- **Services API long-polls are not measured.** A service client (fb-trace, gbak or
+  nbackup through the service manager, other monitors) reads with
+  `isc_info_svc_timeout`: the server holds each small query until it has output or
+  the timeout (1 s for the Go driver) runs out, so an idle trace session looks like
+  a 1 s "server response" every second. A connection that answers a small request
+  (≤ 64 bytes) after 1 s ± 60 ms twice in a row is marked a service poll: its
+  responses are kept out of the histogram, stalls and triggers
+  (`net.service_polls` counts such connections). A single such answer is held back
+  and counted normally when the next response is not poll-like. The connections
+  cannot be told apart by content: wire encryption hides it, and service
+  attachments are not in `MON$ATTACHMENTS`.
+- **Deferred packets are not requests.** Firebird clients send small packets the
+  server does not answer (deferred operations, "lazy send", e.g. freeing a
+  statement). Normally the next request follows at once; a client that goes idle
+  after one leaves it unanswered until its next request, maybe minutes later. So
+  unanswered data of at most 16 bytes is never reported as an open request, and when
+  the client sends more data more than 200 ms later, the timing restarts there (a
+  client waiting for an answer sends nothing else on the connection). A slow
+  8-byte request such as a commit is still measured when its answer comes, but not
+  reported while open (fb-probe covers slow commits).
+- Stores: per-minute per-client histograms (buckets <10, <50, <100, <250, <500 ms,
+  <1, <2.5, <5, <30 s, ≥30 s) + count/sum/max/retransmits; events for every server
+  response > `stall_ms` (default 1000) and client think time > `client_gap_ms`
+  (default 5000): ts, client ip, port, direction, duration, bytes before/after.
+  A request still unanswered after `stall_ms` is published at once
+  (`net.stall_open`), before its response arrives. Metrics every 10 s per port:
+  requests/s, response avg/p95/max, retransmits/s, resets; max response per client.
+  **Never stores payload.** Optional (later): last 60 s ring of packet headers
+  (time, direction, length, flags) dumped to the incident record.
 - Prereq: host network mode + CAP_NET_RAW.
 
-**tcp-stats** — every interval, for sockets on server ports in the Firebird
-container's network namespace: per connection RTT, rttvar, retransmits,
-unacked, send/recv queue, state (netlink `SOCK_DIAG` via
-`github.com/vishvananda/netlink` inside the container netns entered with
-`github.com/vishvananda/netns`). Also detects **missing 8100 event connection** per
-client. Prereq: docker.sock (to find PID) + `pid: host` + CAP_SYS_ADMIN, CAP_NET_ADMIN.
-If unavailable: fallback to `/host/proc/<pid>/net/tcp` (states and queues only).
+**tcp-stats** — every interval, for sockets on server ports (`ports`, default 3050,
+8100) in the Firebird container's network namespace: per connection RTT, rttvar,
+retransmits, unacked, send/recv queue, state (netlink `SOCK_DIAG` via
+`github.com/vishvananda/netlink` inside the container netns opened from
+`/proc/<pid>/ns/net` with `github.com/vishvananda/netns`). Also detects **missing
+8100 event connection** per client (a client on the first port with no connection
+on another: `tcp.clients_without_events`). `tcp_conn` rows: in light only
+connections with something to see (new retransmits, unacked or queued data, RTT >
+`rtt_ms`, default 50); in detailed all of them. Publishes the client addresses on
+the bus (`clients.seen`) for ping. Prereq: docker.sock (to find PID) + `pid: host` +
+CAP_SYS_ADMIN, CAP_NET_ADMIN. If unavailable: fallback to `/proc/<pid>/net/tcp`
+(or `/host/proc/…`; states and queues only).
 
-**ping** — ICMP to configured targets and **auto-discovered client IPs** (from
-fb-mon attachments / tcp-stats), every interval: RTT, loss.
-`github.com/prometheus-community/pro-bing`. Prereq: CAP_NET_RAW.
+**ping** — ICMP to configured targets and **auto-discovered client IPs** (the
+`clients.seen` events of fb-mon attachments and tcp-stats: only the clients in each
+module's latest list, so a PC that disconnected is not pinged into 100 % loss; a
+module's list expires after 10 min without updates; loopback skipped; at most
+`max_targets`, default 64), `count` echoes
+(default 3, 200 ms apart) per target every interval: RTT avg/max, loss per target.
+`github.com/prometheus-community/pro-bing`. Prereq: CAP_NET_RAW (raw ICMP), or the
+kernel's unprivileged ICMP sockets (`net.ipv4.ping_group_range`).
 
 ### 5.4 Firebird group
 
@@ -367,7 +415,7 @@ CREATE TABLE report (id INTEGER PRIMARY KEY, created_at INTEGER,
 - `fb_lock_dump(ts, incident_id, text)`
 - `fb_log(ts, message, severity)`
 - `net_stall(ts, client_ip, client_port, server_port, kind /*server|client*/, duration_ms, bytes_before, bytes_after)`
-- `net_hist_1m(ts, client_ip, server_port, b0..b9, count, max_ms)`
+- `net_hist_1m(ts, client_ip, server_port, b0..b9, count, sum_ms, max_ms, retrans)`
 - `tcp_conn(ts, client_ip, client_port, server_port, rtt_ms, rttvar_ms, retrans, unacked, sendq, recvq, state)`
 - `zfs_txg(ts, pool, txg, ndirty, otime_ms, qtime_ms, wtime_ms, stime_ms)`
 - `smart_snapshot(ts, dev, model, smr, temp, poh, load_cycles, realloc, pending, crc, apm)`
@@ -492,9 +540,9 @@ modules:
   smart:         { enabled: true,  light: 1h,  detailed: 1h }
   truenas-jobs:  { enabled: false, light: 60s, detailed: 15s, url: "https://localhost", api_key_env: TRUENAS_API_KEY }
   fsync-probe:   { enabled: true,  light: 30s, detailed: 5s, dir: /probe, count: 5 }
-  net-latency:   { enabled: true,  interface: "br-xxxx", ports: [3050, 8100], stall_ms: 1000, client_gap_ms: 5000 }
-  tcp-stats:     { enabled: true,  light: 30s, detailed: 5s }
-  ping:          { enabled: true,  light: 30s, detailed: 5s, targets: [], auto_clients: true }
+  net-latency:   { enabled: true,  interface: auto, ports: [3050, 8100], stall_ms: 1000, client_gap_ms: 5000 }
+  tcp-stats:     { enabled: true,  light: 30s, detailed: 5s, ports: [3050, 8100], rtt_ms: 50 }
+  ping:          { enabled: true,  light: 30s, detailed: 5s, targets: [], auto_clients: true, count: 3, max_targets: 64 }
   fb-header:     { enabled: true,  light: 30s, detailed: 5s }
   fb-mon:        { enabled: true,  light: 30s, detailed: 5s, sql_max_len: 2000 }
   fb-probe:      { enabled: true,  light: 30s, detailed: 5s, db_path: /Optopol/fbmon_probe.fdb }
@@ -554,11 +602,11 @@ which modules work with the permissions it grants.
 | Permission / mount | Needed by | Without it |
 |---|---|---|
 | `network_mode: host` | net-latency, ping, reaching Firebird on `127.0.0.1:3050` | no sniffer/ping; Firebird must be reached by IP or a shared Docker network |
-| `cap NET_RAW` | net-latency (AF_PACKET), ping (ICMP) | net-latency, ping unavailable |
-| `pid: host` + `cap SYS_ADMIN, NET_ADMIN` | tcp-stats (enter Firebird container netns) | tcp-stats falls back to `/host/proc/<pid>/net/tcp` (no RTT/retransmits) |
+| `cap NET_RAW` | net-latency (AF_PACKET), ping (ICMP) | net-latency unavailable; ping only if the kernel allows unprivileged ICMP |
+| `pid: host` + `cap SYS_ADMIN, NET_ADMIN` | tcp-stats (enter Firebird container netns), net-latency `interface: auto` (find the container's veth) | tcp-stats falls back to `/host/proc/<pid>/net/tcp` (no RTT/retransmits); net-latency captures on the bridge (no container-to-container traffic) |
 | `/proc:/host/proc:ro` | host, disks, zfs, tcp-stats fallback | those modules unavailable |
 | `/sys:/host/sys:ro` | disks (device info), cgroup | no device names/models, no cgroup |
-| `docker.sock:ro` | fb-locks, fb-log (exec), firebird.conf watch, cgroup names, tcp-stats PID lookup | those modules unavailable |
+| `docker.sock:ro` | fb-locks, fb-log (exec), firebird.conf watch, cgroup names, tcp-stats PID lookup, net-latency `interface: auto` | those modules unavailable; net-latency needs an explicit interface |
 | `cap SYS_RAWIO` + `devices` (or `privileged`) | smart | smart unavailable |
 | `/probe` (rw, same dataset as the DB) | fsync-probe | fsync-probe unavailable |
 | `TRUENAS_API_KEY` | truenas-jobs | truenas-jobs unavailable |
@@ -607,7 +655,7 @@ firebird:
   port: 3050
   database: /Optopol/perimeter.fdb
 modules:
-  net-latency: { enabled: true, interface: "br-2b3c3d4a8a99", ports: [3050, 8100] }
+  net-latency: { enabled: true, interface: auto, ports: [3050, 8100] }   # or the bridge, e.g. br-2b3c3d4a8a99
   fsync-probe: { enabled: true, dir: /probe }
   fb-probe:    { enabled: true, db_path: /Optopol/fbmon_probe.fdb }
 ```

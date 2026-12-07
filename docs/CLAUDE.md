@@ -10,7 +10,8 @@ around it.
 - **CGO-free** wherever possible (`CGO_ENABLED=0`). If a dependency needs CGO,
   ask first.
 - Dependencies (preferred): `modernc.org/sqlite`, `github.com/nakagami/firebirdsql`,
-  `github.com/google/gopacket` (afpacket + layers), `github.com/vishvananda/netlink`,
+  `github.com/gopacket/gopacket` (afpacket; the maintained fork; `google/gopacket`'s
+  afpacket needs CGO), `github.com/vishvananda/netlink`,
   `github.com/vishvananda/netns`, `github.com/prometheus-community/pro-bing`,
   `gopkg.in/yaml.v3`. Docker: use a **minimal own client over the unix socket**
   (list, inspect, exec create/start/attach stream) instead of the full Docker SDK.
@@ -123,6 +124,7 @@ notifications, `/metrics` endpoint, server-side PDF.
 make test          # go test ./...
 make lint          # go vet + staticcheck
 make test-fb       # Firebird and Docker tests incl. live ones against the dev firebird:5 (fb-dev)
+make test-net      # network modules' live tests (capture, netlink, ICMP) in a privileged container
 make dev-up        # docker compose -f deploy/docker-compose.dev.yml up -d (firebird:5 + fbmon + loadgen)
 make scenario S=slowdisk|netdelay|lockwait|longtx|noindex
 make image         # build production image

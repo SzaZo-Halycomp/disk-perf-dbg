@@ -37,6 +37,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and `cat firebird.conf` in containers (SPEC §10.5).
 - New config keys: `modules.fb-trace.instance`, `modules.fb-log.timezone`,
   `mount_path`, `conf_path`.
+- fbmon M5 network modules: `net-latency` (AF_PACKET capture of TCP headers on the
+  Firebird ports with a kernel filter; server response time and client think time per
+  connection, per-minute histograms per client, stall events and open-stall bus
+  events, retransmits and resets; Services API long-poll connections such as
+  fb-trace's own and Firebird's unanswered deferred packets are not counted as slow
+  responses; `interface: auto` captures on the Firebird container's veth, or its
+  bridge when the veth cannot be found), `tcp-stats` (RTT, retransmits, unacked and queues per
+  connection from inside the Firebird container's network namespace, `/proc`
+  fallback, clients without an event connection), `ping` (configured targets and the
+  clients connected now according to tcp-stats and fb-mon, RTT and loss).
+- New config keys: `modules.tcp-stats.ports`, `rtt_ms`; `modules.ping.count`,
+  `max_targets`. `modules.net-latency.interface` defaults to `auto`.
+- `make test-net` runs the network modules' live tests; the `make test-up` instance
+  now runs on the host network with the capabilities the network modules need.
 - `make test-up` / `make test-down`: a local test environment reachable from the LAN
   (`0.0.0.0:18080`); `make run` binds to `0.0.0.0` too.
 

@@ -133,6 +133,29 @@ type Container struct {
 	Running bool              `json:"running"`
 	PID     int               `json:"pid"` // host pid of its init process, 0 when stopped
 	Labels  map[string]string `json:"labels,omitempty"`
+	// NetworkMode is "host", "bridge", "container:<id>" or a network name;
+	// Networks are the networks it is attached to (Inspect only).
+	NetworkMode string             `json:"network_mode,omitempty"`
+	Networks    map[string]Network `json:"networks,omitempty"`
+}
+
+// Network is a container's attachment to a Docker network.
+type Network struct {
+	ID string `json:"id"`
+	IP string `json:"ip"`
+}
+
+// BridgeInterface returns the host interface of a Docker bridge network:
+// docker0 for the default "bridge" network, br-<first 12 of the id> for a
+// user-defined one (Docker's naming unless the network sets its own name).
+func BridgeInterface(name string, n Network) string {
+	if name == "bridge" {
+		return "docker0"
+	}
+	if len(n.ID) < 12 {
+		return ""
+	}
+	return "br-" + n.ID[:12]
 }
 
 // Inspect returns the container with this name or id.
@@ -148,12 +171,28 @@ func (c *Client) Inspect(ctx context.Context, nameOrID string) (Container, error
 			Running bool
 			Pid     int
 		}
+		HostConfig struct {
+			NetworkMode string
+		}
+		NetworkSettings struct {
+			Networks map[string]struct {
+				NetworkID string
+				IPAddress string
+			}
+		}
 	}
 	if err := c.do(ctx, http.MethodGet, "/containers/"+url.PathEscape(nameOrID)+"/json", nil, &raw); err != nil {
 		return Container{}, err
 	}
-	return Container{ID: raw.ID, Name: strings.TrimPrefix(raw.Name, "/"), Image: raw.Config.Image,
-		Running: raw.State.Running, PID: raw.State.Pid, Labels: raw.Config.Labels}, nil
+	ct := Container{ID: raw.ID, Name: strings.TrimPrefix(raw.Name, "/"), Image: raw.Config.Image,
+		Running: raw.State.Running, PID: raw.State.Pid, Labels: raw.Config.Labels, NetworkMode: raw.HostConfig.NetworkMode}
+	for name, n := range raw.NetworkSettings.Networks {
+		if ct.Networks == nil {
+			ct.Networks = map[string]Network{}
+		}
+		ct.Networks[name] = Network{ID: n.NetworkID, IP: n.IPAddress}
+	}
+	return ct, nil
 }
 
 // List returns the running containers.
