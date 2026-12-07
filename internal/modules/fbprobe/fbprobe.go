@@ -102,10 +102,6 @@ func (m *Module) Start(_ context.Context, env core.ModuleEnv) error {
 }
 
 func (*Module) Stop(context.Context) error { return nil }
-func (*Module) Rules() []core.Rule         { return nil }
-func (*Module) ReportSection(context.Context, core.TimeRange) (core.Section, error) {
-	return core.Section{}, nil
-}
 
 // result is one probe cycle; a step that was not reached stays negative.
 type result struct {

@@ -137,11 +137,6 @@ func (m *Module) Stop(context.Context) error {
 	return err
 }
 
-func (*Module) Rules() []core.Rule { return nil }
-func (*Module) ReportSection(context.Context, core.TimeRange) (core.Section, error) {
-	return core.Section{}, nil
-}
-
 func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	if m.f == nil {
 		return fmt.Errorf("probe file not open")

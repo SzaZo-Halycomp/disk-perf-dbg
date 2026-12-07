@@ -41,10 +41,6 @@ func (f *fakeModule) Collect(context.Context, Profile) error {
 	f.collects.Add(1)
 	return nil
 }
-func (f *fakeModule) Rules() []Rule { return nil }
-func (f *fakeModule) ReportSection(context.Context, TimeRange) (Section, error) {
-	return Section{}, nil
-}
 
 func TestManagerDegradesGracefully(t *testing.T) {
 	ctx := context.Background()

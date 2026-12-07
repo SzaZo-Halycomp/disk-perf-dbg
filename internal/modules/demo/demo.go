@@ -44,11 +44,6 @@ func (*Module) Migrations() []string                                { return nil
 func (*Module) Check(context.Context) core.PrereqResult             { return core.Available() }
 func (m *Module) Start(_ context.Context, env core.ModuleEnv) error { m.env = env; return nil }
 func (*Module) Stop(context.Context) error                          { return nil }
-func (*Module) Rules() []core.Rule                                  { return nil }
-
-func (*Module) ReportSection(context.Context, core.TimeRange) (core.Section, error) {
-	return core.Section{}, nil // the demo signal is never part of a report
-}
 
 // Values returns the demo values at t: sine at phase 0 and 90 degrees, and saw.
 func Values(t time.Time) (sine0, sine90, saw float64) {

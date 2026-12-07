@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.R.Title}}</title>
+<style>
+:root { --text:#1d2330; --muted:#667085; --line:#d9dde5; --bad:#c62828; --ok:#1a7f37; --warn:#b26a00; --band:#c628281f; --bg:#f6f7f9; }
+* { box-sizing: border-box; }
+body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); margin: 0 auto; max-width: 1100px; padding: 24px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 18px; margin: 28px 0 10px; padding-bottom: 4px; border-bottom: 2px solid var(--line); }
+h3 { font-size: 15px; margin: 18px 0 6px; }
+.muted { color: var(--muted); }
+.meta { color: var(--muted); font-size: 13px; }
+table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 13px; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.top { border: 2px solid var(--bad); border-radius: 10px; padding: 14px 18px; margin: 16px 0; background: #fff5f5; }
+.top.none { border-color: var(--line); background: var(--bg); }
+.top h2 { border: 0; margin: 0 0 6px; padding: 0; font-size: 20px; }
+.conf { font-weight: 600; color: var(--bad); }
+.hint { margin: 6px 0 0; }
+.ev { margin: 4px 0 0 0; padding-left: 18px; }
+.ev li.hit { font-weight: 600; }
+.status-fired { color: var(--bad); font-weight: 600; }
+.status-not-fired { color: var(--ok); }
+.status-not-evaluated { color: var(--muted); }
+.kind-finding { color: var(--warn); }
+.incident { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 12px 0; break-inside: avoid; }
+svg.chart { width: 100%; height: auto; display: block; margin: 6px 0; }
+svg .band { fill: var(--band); }
+svg .axis { stroke: var(--line); }
+svg .pname { font-size: 11px; fill: var(--text); font-weight: 600; }
+svg .tick { font-size: 10px; fill: var(--muted); }
+svg .legend { font-size: 9px; }
+code { font-size: 12px; }
+.kv td:first-child { color: var(--muted); width: 260px; }
+@media print {
+  body { padding: 0; max-width: none; font-size: 11px; }
+  h2 { break-after: avoid; }
+  .incident, table, .top, svg { break-inside: avoid; }
+  a { color: inherit; text-decoration: none; }
+}
+</style>
+</head>
+<body>
+<h1>{{.R.Title}}</h1>
+<div class="meta">
+  {{.T .R.Scope.From}} – {{.T .R.Scope.To}} ({{.R.TimeZone}}) · {{.R.Scope.Kind}}{{if .R.Run}} “{{.R.Run.Name}}”{{end}}
+  · generated {{.T .R.Generated}} by fbmon {{.R.Version}}<br>
+  Privacy level: <strong>sql_detail: {{.R.SQLDetail}}</strong> (no SQL text, plans or parameters; statements by kind, object and fingerprint){{if .R.Anonymized}}; client addresses replaced by PC-n{{end}}.
+</div>
+
+{{with .R.Top}}
+<div class="top">
+  <h2>{{.Rule}} {{.Title}} <span class="conf">{{pct .Confidence}}</span></h2>
+  <div>{{.Summary}}</div>
+  {{if .Hint}}<p class="hint"><strong>Next step:</strong> {{.Hint}}</p>{{end}}
+  <ul class="ev">{{range .Evidence}}<li{{if .Hit}} class="hit"{{end}}>{{.Module}}: {{.Text}}</li>{{end}}</ul>
+  <div class="meta">From the {{.Window}} window.</div>
+</div>
+{{else}}
+<div class="top none"><h2>No clear cause found</h2>
+<div>No rule was sure enough ({{pct .MinTop}}) about a cause in this range. See the verdicts and the data below.</div></div>
+{{end}}
+
+<h2>Verdicts</h2>
+<table>
+<tr><th>Rule</th><th>Verdict</th><th>Status</th><th class="n">Confidence</th><th>Why</th></tr>
+{{range .R.Verdicts}}
+<tr><td>{{.Rule}}</td><td>{{.Title}}{{if eq .Kind "finding"}} <span class="kind-finding">(finding)</span>{{end}}</td>
+<td class="status-{{dash .Status}}">{{.Status}}</td><td class="n">{{if .Fired}}{{pct .Confidence}}{{end}}</td>
+<td>{{.Summary}}{{if .Missing}} <span class="muted">(no data from {{join .Missing}})</span>{{end}}
+{{if .Fired}}<ul class="ev">{{range .Evidence}}<li{{if .Hit}} class="hit"{{end}}>{{.Module}}: {{.Text}}</li>{{end}}</ul>{{if .Hint}}<div class="hint muted">{{.Hint}}</div>{{end}}{{end}}</td></tr>
+{{end}}
+</table>
+
+<h2>System &amp; configuration</h2>
+<table class="kv">
+{{range .R.System.Config}}<tr><td>{{.Key}}</td><td>{{.Value}} <span class="muted">(since {{$.T .Since}})</span></td></tr>{{end}}
+{{if .R.System.DBSizeMB}}<tr><td>database size</td><td>{{num .R.System.DBSizeMB}} MiB</td></tr>{{end}}
+</table>
+{{if .R.System.Disks}}
+<table><tr><th>Device</th><th>Model</th><th>Type</th><th class="n">Size</th></tr>
+{{range .R.System.Disks}}<tr><td>{{.Dev}}</td><td>{{.Model}}</td><td>{{if .Rotational}}HDD{{else}}SSD{{end}}</td><td class="n">{{num .SizeGB}} GB</td></tr>{{end}}
+</table>{{end}}
+
+{{range .R.Charts}}<h3>{{.Title}}</h3>{{svg .}}{{end}}
+
+<h2>Incidents ({{len .R.Incidents}})</h2>
+{{range .R.Incidents}}
+<div class="incident">
+  <h3>Incident {{.ID}}: {{$.T .OpenedAt}} – {{if .ClosedAt}}{{$.T .ClosedAt}}{{else}}still open{{end}} <span class="muted">({{dur .OpenedAt .ClosedAt}})</span></h3>
+  <div>{{.Summary}}</div>
+  {{with .Top}}<p><strong>Verdict: {{.Rule}} {{.Title}}</strong> <span class="conf">{{pct .Confidence}}</span>: {{.Summary}}</p>
+  <ul class="ev">{{range .Evidence}}<li{{if .Hit}} class="hit"{{end}}>{{.Module}}: {{.Text}}</li>{{end}}</ul>{{else}}<p class="muted">No rule found a clear cause.</p>{{end}}
+  <table><tr><th>Trigger</th><th class="n">Fired</th><th>First</th><th>Last</th><th class="n">Worst</th><th class="n">Limit</th><th>Where</th></tr>
+  {{range .Triggers}}<tr><td>{{.Title}}</td><td class="n">{{.Count}}</td><td>{{$.C .First}}</td><td>{{$.C .Last}}</td><td class="n">{{val .Max .Unit}}</td><td class="n">{{if .Threshold}}{{val .Threshold .Unit}}{{end}}</td><td>{{.Detail}} {{.LastMessage}}</td></tr>{{end}}
+  </table>
+  {{with .Chart}}{{svg .}}{{end}}
+  {{if gt (len .Verdicts) 1}}<div class="meta">Other verdicts in this window: {{range $i, $v := .Verdicts}}{{if $i}}, {{end}}{{$v.Rule}} {{$v.Title}} {{pct $v.Confidence}}{{end}}</div>{{end}}
+</div>
+{{else}}<p class="muted">No incident in this range.</p>{{end}}
+
+<h2>Slow statements and commits</h2>
+<p class="muted">From the Firebird trace (statements over its threshold). Statements are identified by kind, object (procedures and triggers) and fingerprint only.</p>
+{{if .R.Statements}}
+<table><tr><th>Statement</th><th>Fingerprint</th><th class="n">Count</th><th class="n">Failed</th><th class="n">Max</th><th class="n">Avg</th><th class="n">Reads</th><th class="n">Fetches</th><th>Scan</th><th>Clients</th></tr>
+{{range .R.Statements}}<tr><td>{{.Kind}} {{.Object}}</td><td><code>{{.Fingerprint}}</code></td><td class="n">{{.Count}}</td><td class="n">{{.Failed}}</td><td class="n">{{val .MaxMs "ms"}}</td><td class="n">{{val .AvgMs "ms"}}</td><td class="n">{{num .MaxReads}}</td><td class="n">{{num .MaxFetches}}</td><td>{{if .FullScan}}full table scan{{end}}</td><td>{{.Clients}}</td></tr>{{end}}
+</table>{{else}}<p class="muted">No slow statement traced.</p>{{end}}
+{{if .R.Running}}<h3>Long-running statements seen in MON$STATEMENTS</h3>
+<table><tr><th>Statement</th><th>Fingerprint</th><th class="n">Samples</th><th class="n">Longest running</th><th>Clients</th></tr>
+{{range .R.Running}}<tr><td>{{.Kind}} {{.Object}}</td><td><code>{{.Fingerprint}}</code></td><td class="n">{{.Count}}</td><td class="n">{{val .MaxMs "ms"}}</td><td>{{.Clients}}</td></tr>{{end}}
+</table>{{end}}
+<table class="kv">
+<tr><td>commits over the trace threshold</td><td>{{.R.Commits.TraceSlow}}{{if .R.Commits.TraceSlow}}, p95 {{val .R.Commits.TraceP95Ms "ms"}}, max {{val .R.Commits.TraceMaxMs "ms"}}{{end}}</td></tr>
+<tr><td>fb-probe commit</td><td>{{stat .R.Commits.Probe "ms"}}; {{.R.Commits.ProbeSlow}} slow probe steps</td></tr>
+</table>
+
+<h2>Disk</h2>
+<table class="kv">
+<tr><td>fsync-probe p95</td><td>{{stat .R.Fsync "ms"}}; {{.R.FsyncSlow}} slow single fsyncs</td></tr>
+<tr><td>PSI io full</td><td>{{stat .R.PSIIO "%"}}</td></tr>
+</table>
+{{if .R.Disks}}<table><tr><th>Device</th><th class="n">w_await p95 / max</th><th class="n">r_await p95</th><th class="n">f_await max</th><th class="n">util p95 / max</th><th class="n">w/s avg</th><th class="n">aqu-sz max</th></tr>
+{{range .R.Disks}}<tr><td>{{.Dev}}</td><td class="n">{{val .WAwait.P95 "ms"}} / {{val .WAwait.Max "ms"}}</td><td class="n">{{val .RAwait.P95 "ms"}}</td><td class="n">{{val .FAwait.Max "ms"}}</td><td class="n">{{val .Util.P95 "%"}} / {{val .Util.Max "%"}}</td><td class="n">{{num .WPerS.Avg}}</td><td class="n">{{num .QueueSz.Max}}</td></tr>{{end}}
+</table>{{end}}
+<p class="muted">ZFS: not part of this fbmon build yet (M8).</p>
+
+<h2>Network per client</h2>
+{{if .R.Clients}}
+<table><tr><th>Client</th><th class="n">Requests</th><th class="n">Resp avg</th><th class="n">p95</th><th class="n">max</th><th class="n">Stalls</th><th class="n">Think gaps</th><th class="n">Retrans</th><th class="n">Ping avg / max</th><th class="n">Loss</th><th class="n">TCP RTT max</th><th class="n">Attach.</th><th>Events</th></tr>
+{{range .R.Clients}}<tr><td>{{.Client}}</td><td class="n">{{.Requests}}</td><td class="n">{{val .AvgMs "ms"}}</td><td class="n">{{val .P95Ms "ms"}}</td><td class="n">{{val .MaxMs "ms"}}</td><td class="n">{{.Stalls}}{{if .Stalls}} (max {{val .StallMaxMs "ms"}}){{end}}</td><td class="n">{{.Gaps}}</td><td class="n">{{.Retrans}}</td><td class="n">{{val .PingAvgMs "ms"}} / {{val .PingMaxMs "ms"}}</td><td class="n">{{val .PingLossPct "%"}}</td><td class="n">{{val .TCPRttMs "ms"}}</td><td class="n">{{num .Attachments}}</td><td>{{.EventChannel}}</td></tr>{{end}}
+</table>{{else}}<p class="muted">No client traffic seen.</p>{{end}}
+
+<h2>Firebird: transactions, locks, log</h2>
+<table class="kv">
+<tr><td>oldest transaction age</td><td>{{stat .R.Firebird.OldestTxAge "s"}}</td></tr>
+<tr><td>gap (Next − OAT)</td><td>{{num .R.Firebird.GapFirst}} → {{num .R.Firebird.GapLast}} (max {{num .R.Firebird.Gap.Max}})</td></tr>
+<tr><td>transactions per second</td><td>{{stat .R.Firebird.TPS "/s"}}</td></tr>
+<tr><td>attachments</td><td>{{stat .R.Firebird.Attachments ""}}</td></tr>
+<tr><td>lock owners waiting</td><td>{{stat .R.Firebird.PendingOwners ""}}{{range .R.Firebird.PendingTop}}; in {{.Samples}} samples, {{$.C .First}} – {{$.C .Last}}{{end}}</td></tr>
+<tr><td>deadlocks</td><td>max {{num .R.Firebird.Deadlocks.Max}}/s</td></tr>
+<tr><td>lock conflicts (failed statements)</td><td>{{.R.Firebird.LockConflicts}}</td></tr>
+</table>
+{{if .R.Firebird.OldTx}}<h3>Oldest transactions</h3>
+<table><tr><th class="n">Transaction</th><th>Client</th><th>User</th><th class="n">Max age</th></tr>
+{{range .R.Firebird.OldTx}}<tr><td class="n">{{.TraID}}</td><td>{{.Client}}</td><td>{{.User}}</td><td class="n">{{val (f .AgeS) "s"}}</td></tr>{{end}}
+</table>{{end}}
+{{if .R.Firebird.LogTop}}<h3>firebird.log</h3>
+<table><tr><th>Severity</th><th>Message</th><th class="n">Count</th><th>Last</th></tr>
+{{range .R.Firebird.LogTop}}<tr><td>{{.Severity}}</td><td>{{.Message}}</td><td class="n">{{.Count}}</td><td>{{$.T .Last}}</td></tr>{{end}}
+</table>{{end}}
+
+<h2>Module availability</h2>
+<table><tr><th>Module</th><th>Enabled</th><th>Available</th><th>Data in range</th><th>Note</th></tr>
+{{range .R.Modules}}<tr><td>{{.Name}}</td><td>{{yn .Enabled}}</td><td>{{yn .Available}}</td><td>{{yn .HadData}}</td><td class="muted">{{.Reason}} {{.LastError}}</td></tr>{{end}}
+</table>
+<p class="meta">Files for AI analysis are in the ZIP under <code>ai/</code> (summary.md, summary.json, data/*.csv, README.md).</p>
+</body>
+</html>

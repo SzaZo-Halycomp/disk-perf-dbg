@@ -34,8 +34,6 @@ type Module interface {
 	Start(ctx context.Context, env ModuleEnv) error // may be called again after Stop
 	Stop(ctx context.Context) error
 	Collect(ctx context.Context, profile Profile) error // polling modules only
-	Rules() []Rule
-	ReportSection(ctx context.Context, rng TimeRange) (Section, error)
 }
 
 // ModuleInfo describes a module for the UI and the report.
@@ -90,24 +88,6 @@ func (e ModuleEnv) CurrentProfile() Profile {
 		return ProfileLight
 	}
 	return e.Profile()
-}
-
-// TimeRange is a closed range of UTC epoch milliseconds.
-type TimeRange struct {
-	From int64
-	To   int64
-}
-
-// Rule is a report verdict rule. The report engine (M7) fills in the rest of
-// the interface; M0 only needs the identity.
-type Rule interface {
-	ID() string // "R1"
-}
-
-// Section is a module's part of a report. Filled in with the report engine (M7).
-type Section struct {
-	Title    string
-	Markdown string
 }
 
 // Clock is the time source. Tests swap it; production uses SystemClock.

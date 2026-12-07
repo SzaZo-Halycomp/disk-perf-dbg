@@ -89,10 +89,6 @@ func (m *Module) Start(ctx context.Context, env core.ModuleEnv) error {
 }
 
 func (*Module) Stop(context.Context) error { return nil }
-func (*Module) Rules() []core.Rule         { return nil }
-func (*Module) ReportSection(context.Context, core.TimeRange) (core.Section, error) {
-	return core.Section{}, nil
-}
 
 // header is one MON$DATABASE row.
 type header struct {

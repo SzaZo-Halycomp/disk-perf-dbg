@@ -162,10 +162,6 @@ func (m *Module) Stop(ctx context.Context) error {
 }
 
 func (*Module) Collect(context.Context, core.Profile) error { return nil }
-func (*Module) Rules() []core.Rule                          { return nil }
-func (*Module) ReportSection(context.Context, core.TimeRange) (core.Section, error) {
-	return core.Section{}, nil
-}
 
 // Config is the trace configuration for threshold ms (Firebird 3+ syntax).
 func (m *Module) Config(thresholdMs int) string {

@@ -23,6 +23,8 @@ type Deps struct {
 	Runs    *core.Runs
 	// Incidents is the incident detector; nil in tests that do not need it.
 	Incidents *core.Detector
+	// Reports makes and serves reports; nil switches the endpoints off.
+	Reports *ReportDeps
 	// Firebird is the shared client; nil when no firebird section is configured.
 	Firebird *firebird.Client
 	Clock    core.Clock
