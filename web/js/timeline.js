@@ -1,0 +1,283 @@
+// Timeline page: one uPlot chart per metric name (one series per label set),
+// shared cursor, marks drawn as vertical lines. Chart set and range are
+// remembered in localStorage.
+"use strict";
+
+(function () {
+  const { h, api, toast, fmtTime } = fbmon;
+  const SYNC_KEY = "fbmon-timeline";
+  const STORE_KEY = "fbmon.timeline.charts";
+  const RANGE_KEY = "fbmon.timeline.range";
+  const MAX_DEFAULT_CHARTS = 12;
+  const PALETTE = ["#2f6fd6", "#e8590c", "#2b8a3e", "#ae3ec9", "#f08c00", "#0c8599", "#c2255c", "#5c940d"];
+
+  let state = null; // per mount
+
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  function labelText(labels) {
+    const parts = Object.entries(labels || {}).map(([k, v]) => k + "=" + v);
+    return parts.length ? parts.join(", ") : "";
+  }
+
+  function loadChoice(names) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
+      if (Array.isArray(saved)) return new Set(saved.filter((n) => names.includes(n)));
+    } catch (_) { /* ignore */ }
+    return new Set(names.slice(0, MAX_DEFAULT_CHARTS));
+  }
+
+  function saveChoice(set) { localStorage.setItem(STORE_KEY, JSON.stringify([...set])); }
+
+  function loadRange() {
+    try {
+      const r = JSON.parse(localStorage.getItem(RANGE_KEY) || "null");
+      if (r && (r.kind === "last" || r.kind === "run")) return r;
+    } catch (_) { /* ignore */ }
+    return { kind: "last", ms: 3600e3 };
+  }
+
+  // marksPlugin draws each mark as a dashed vertical line with its note.
+  function marksPlugin(getMarks) {
+    return {
+      hooks: {
+        draw: (u) => {
+          const marks = getMarks();
+          if (!marks.length) return;
+          const ctx = u.ctx;
+          const { left, top, width, height } = u.bbox;
+          const dpr = devicePixelRatio || 1;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(left, top, width, height);
+          ctx.clip();
+          ctx.strokeStyle = css("--mark");
+          ctx.fillStyle = css("--mark");
+          ctx.lineWidth = 1.5 * dpr;
+          ctx.setLineDash([5 * dpr, 4 * dpr]);
+          ctx.font = (11 * dpr) + "px system-ui, sans-serif";
+          ctx.textBaseline = "top";
+          for (const m of marks) {
+            const x = Math.round(u.valToPos(m.ts / 1000, "x", true));
+            if (x < left || x > left + width) continue;
+            ctx.beginPath();
+            ctx.moveTo(x, top);
+            ctx.lineTo(x, top + height);
+            ctx.stroke();
+            if (m.note) ctx.fillText(m.note.slice(0, 40), x + 4 * dpr, top + 2 * dpr);
+          }
+          ctx.restore();
+        },
+      },
+    };
+  }
+
+  function chartWidth(container) {
+    return Math.max(300, container.clientWidth - 18);
+  }
+
+  function makeChart(container, name, unit, series, xs, ys) {
+    const muted = css("--muted");
+    const grid = css("--grid");
+    const opts = {
+      width: chartWidth(container),
+      height: 180,
+      cursor: { sync: { key: SYNC_KEY, setSeries: true }, drag: { x: true, y: false, setScale: false } },
+      scales: { x: { time: true } },
+      series: [
+        { value: (u, v) => (v == null ? "–" : fmtTime(v * 1000)) },
+        ...series.map((s, i) => ({
+          label: labelText(s.labels) || name,
+          stroke: PALETTE[i % PALETTE.length],
+          width: 1.5,
+          spanGaps: false,
+          points: { show: xs.length < 120 },
+          value: (u, v) => (v == null ? "–" : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2)) + (unit ? " " + unit : "")),
+        })),
+      ],
+      axes: [
+        { stroke: muted, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid } },
+        { stroke: muted, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid }, size: 56 },
+      ],
+      plugins: [marksPlugin(() => state ? state.marks : [])],
+      hooks: {
+        // Drag-select zooms all charts by switching to an absolute range.
+        setSelect: [(u) => {
+          if (u.select.width < 5) return;
+          const from = Math.round(u.posToVal(u.select.left, "x") * 1000);
+          const to = Math.round(u.posToVal(u.select.left + u.select.width, "x") * 1000);
+          u.setSelect({ width: 0, height: 0 }, false);
+          if (state) state.picker.set({ kind: "abs", from, to });
+        }],
+      },
+    };
+    return new uPlot(opts, [xs, ...ys], container);
+  }
+
+  async function load() {
+    const s = state;
+    if (!s) return;
+    let rng;
+    try {
+      rng = await fbmon.resolveRange(s.picker.get());
+    } catch (err) {
+      s.charts.replaceChildren(h("div", { class: "empty" }, h("p", {}, err.message)));
+      return;
+    }
+    s.live = rng.live;
+    const names = [...s.chosen];
+    const width = chartWidth(s.charts);
+    const step = Math.max(1000, Math.ceil((rng.to - rng.from) / width));
+    try {
+      const [set, marks] = await Promise.all([
+        names.length ? api("GET", "metrics/query?" + new URLSearchParams({
+          names: names.join(","), from: rng.from, to: rng.to, step })) : null,
+        api("GET", "marks?" + new URLSearchParams({ from: rng.from, to: rng.to })),
+      ]);
+      if (state !== s) return; // page left meanwhile
+      s.marks = marks;
+      render(set, rng);
+      s.info.textContent = fmtTime(rng.from) + " – " + fmtTime(rng.to) +
+        (set ? " · step " + Math.round(set.step / 1000) + " s" : "") +
+        " · " + marks.length + " mark" + (marks.length === 1 ? "" : "s");
+    } catch (err) {
+      toast("Timeline: " + err.message, true);
+    }
+  }
+
+  function render(set, rng) {
+    const s = state;
+    for (const p of s.plots) p.destroy();
+    s.plots = [];
+    s.charts.replaceChildren();
+    if (!set || !set.series.length) {
+      s.charts.append(h("div", { class: "empty" }, h("h2", {}, "No data in this range"),
+        h("p", {}, s.catalog.length
+          ? "Pick charts above, or choose a longer range."
+          : "No module has written a metric yet. Enable the demo module on the Modules page to try the timeline.")));
+      return;
+    }
+    const byName = new Map();
+    set.series.forEach((m, i) => {
+      if (!byName.has(m.name)) byName.set(m.name, { unit: m.unit, idx: [] });
+      byName.get(m.name).idx.push(i);
+    });
+    for (const name of [...byName.keys()].sort()) {
+      const g = byName.get(name);
+      const [xs, ys] = chartData(set, g.idx);
+      const box = h("div", { class: "chart" },
+        h("h3", {}, name, g.unit ? h("span", { class: "unit" }, " (" + g.unit + ")") : null));
+      s.charts.append(box);
+      const plot = makeChart(box, name, g.unit, g.idx.map((i) => set.series[i]), xs, ys);
+      plot.setScale("x", { min: rng.from / 1000, max: rng.to / 1000 });
+      s.plots.push(plot);
+    }
+  }
+
+  // chartData picks the buckets where any series of one chart has a value
+  // (x in seconds), so metrics with different intervals do not break each
+  // other's lines, then marks gaps.
+  function chartData(set, idx) {
+    const xs = [];
+    const cols = idx.map(() => []);
+    for (let j = 0; j < set.ts.length; j++) {
+      if (!idx.some((i) => set.values[i][j] != null)) continue;
+      xs.push(set.ts[j] / 1000);
+      idx.forEach((i, k) => cols[k].push(set.values[i][j]));
+    }
+    return withGaps(xs, cols);
+  }
+
+  // withGaps inserts a null point where the spacing is much longer than on
+  // both sides (an outage, or a module switched off), so the line breaks
+  // there instead of bridging the hole. A change of profile (5 s -> 30 s)
+  // is not a gap: the spacing after it is just as long.
+  const GAP_FACTOR = 2.5;
+  function withGaps(xs, cols) {
+    if (xs.length < 3) return [xs, cols];
+    const d = xs.slice(1).map((x, i) => x - xs[i]);
+    const outX = [xs[0]];
+    const outC = cols.map((c) => [c[0]]);
+    for (let i = 1; i < xs.length; i++) {
+      const neighbours = [d[i - 2], d[i]].filter((v) => v !== undefined);
+      if (d[i - 1] > GAP_FACTOR * Math.max(...neighbours)) {
+        outX.push((xs[i - 1] + xs[i]) / 2);
+        outC.forEach((c) => c.push(null));
+      }
+      outX.push(xs[i]);
+      outC.forEach((c, k) => c.push(cols[k][i]));
+    }
+    return [outX, outC];
+  }
+
+  function renderPicker() {
+    const s = state;
+    s.pickerEl.replaceChildren();
+    if (!s.catalog.length) return;
+    for (const name of s.names) {
+      const cb = h("input", { type: "checkbox", checked: s.chosen.has(name), onchange: (e) => {
+        if (e.target.checked) s.chosen.add(name); else s.chosen.delete(name);
+        saveChoice(s.chosen);
+        load();
+      } });
+      s.pickerEl.append(h("label", {}, cb, name));
+    }
+  }
+
+  async function loadCatalog() {
+    const s = state;
+    s.catalog = await api("GET", "metrics");
+    s.names = [...new Set(s.catalog.map((m) => m.name))].sort();
+    s.chosen = loadChoice(s.names);
+    renderPicker();
+  }
+
+  fbmon.page("timeline", {
+    async mount(root, params) {
+      const initial = fbmon.rangeFromParams(params, loadRange());
+      const info = h("span", { class: "muted" });
+      state = { plots: [], marks: [], catalog: [], names: [], chosen: new Set(), info, live: false };
+      const picker = fbmon.rangePicker(initial, (r) => {
+        if (r.kind !== "abs") localStorage.setItem(RANGE_KEY, JSON.stringify(r));
+        load();
+      }, { run: true });
+      state.picker = picker;
+      const auto = h("input", { type: "checkbox", checked: true });
+      state.auto = auto;
+      root.append(
+        h("div", { class: "page-head" }, h("h1", {}, "Timeline"), picker.el, h("span", { class: "spacer" }),
+          h("label", { class: "muted", title: "Refresh every 10 s while the range ends now" }, auto, " auto-refresh"),
+          h("button", { type: "button", onclick: async () => { await loadCatalog(); load(); } }, "Refresh")),
+        h("div", { class: "muted", style: "margin:-4px 0 10px" }, info),
+      );
+      state.pickerEl = h("div", { class: "chart-picker" });
+      state.charts = h("div");
+      root.append(state.pickerEl, state.charts);
+
+      state.timer = setInterval(() => { if (state && state.live && auto.checked) load(); }, 10000);
+      state.onResize = () => {
+        if (!state) return;
+        for (const p of state.plots) p.setSize({ width: chartWidth(state.charts), height: 180 });
+      };
+      window.addEventListener("resize", state.onResize);
+      // A new mark shows at once.
+      state.offStatus = fbmon.onStatus((_, ev) => { if (ev && ev.mark) load(); });
+
+      try {
+        await loadCatalog();
+      } catch (err) {
+        toast("Timeline: " + err.message, true);
+      }
+      load();
+    },
+    unmount() {
+      if (!state) return;
+      clearInterval(state.timer);
+      window.removeEventListener("resize", state.onResize);
+      state.offStatus();
+      for (const p of state.plots) p.destroy();
+      state = null;
+    },
+  });
+})();

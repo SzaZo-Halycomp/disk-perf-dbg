@@ -3,9 +3,14 @@
 // to All as it is built (M1 onward).
 package modules
 
-import "fbmon/internal/core"
+import (
+	"fbmon/internal/core"
+	"fbmon/internal/modules/demo"
+)
 
 // All returns a fresh instance of every module.
 func All() []core.Module {
-	return nil
+	return []core.Module{
+		demo.New(),
+	}
 }

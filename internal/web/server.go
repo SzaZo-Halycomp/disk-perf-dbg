@@ -19,6 +19,7 @@ import (
 type Deps struct {
 	Store   *store.Store
 	Manager *core.Manager
+	Runs    *core.Runs
 	Clock   core.Clock
 	Log     *slog.Logger
 	Static  fs.FS // the UI files, index.html at the root
@@ -36,6 +37,8 @@ func New(listen string, d Deps) *Server {
 	s := &Server{deps: d, started: d.Clock.Now()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
+	s.routes(mux)
+	mux.HandleFunc("GET /mark", s.markPage)
 	mux.Handle("GET /", staticHandler(d.Static))
 	s.http = &http.Server{
 		Addr:              listen,

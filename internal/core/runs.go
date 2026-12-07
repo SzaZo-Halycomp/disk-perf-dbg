@@ -1,0 +1,137 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+
+	"fbmon/internal/store"
+)
+
+// ErrNoActiveRun is returned when a run is stopped while none is active.
+var ErrNoActiveRun = errors.New("no active run")
+
+// Runs handles runs (SPEC §4.1), the profile switch that goes with them, and
+// marks (SPEC §4.2).
+type Runs struct {
+	store   *store.Store
+	sched   *Scheduler
+	bus     *Bus
+	clock   Clock
+	log     *slog.Logger
+	keyword string // a mark whose note contains it is a "hang" mark
+
+	mu sync.Mutex // serializes start/stop
+}
+
+func NewRuns(st *store.Store, sched *Scheduler, bus *Bus, clock Clock, log *slog.Logger, markKeyword string) *Runs {
+	return &Runs{store: st, sched: sched, bus: bus, clock: clock, log: log, keyword: strings.ToLower(markKeyword)}
+}
+
+// Resume restores the profile of a run that was active when fbmon stopped.
+func (r *Runs) Resume(ctx context.Context) error {
+	run, ok, err := r.store.ActiveRun(ctx)
+	if err != nil || !ok {
+		return err
+	}
+	p := Profile(run.Profile)
+	if !p.Valid() {
+		p = ProfileDetailed
+	}
+	r.log.Info("resuming active run", "run", run.ID, "name", run.Name, "profile", p)
+	return r.sched.SetProfile(p)
+}
+
+// Start begins a run and switches to its profile. An empty name gets a
+// default; an empty profile means detailed.
+func (r *Runs) Start(ctx context.Context, name, notes string, p Profile) (store.Run, error) {
+	if p == "" {
+		p = ProfileDetailed
+	}
+	if !p.Valid() {
+		return store.Run{}, fmt.Errorf("%w: %q", ErrInvalidProfile, p)
+	}
+	now := r.clock.Now()
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "Run " + now.Local().Format("2006-01-02 15:04")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run, err := r.store.StartRun(ctx, name, strings.TrimSpace(notes), string(p), now.UnixMilli())
+	if err != nil {
+		return store.Run{}, err
+	}
+	if err := r.sched.SetProfile(p); err != nil {
+		return run, err
+	}
+	r.bus.Publish(Event{Topic: "run.started", TS: run.StartedAt, Data: map[string]any{"run_id": run.ID}})
+	r.log.Info("run started", "run", run.ID, "name", run.Name, "profile", p)
+	return run, nil
+}
+
+// Stop ends the active run and switches back to the light profile.
+func (r *Runs) Stop(ctx context.Context) (store.Run, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	active, ok, err := r.store.ActiveRun(ctx)
+	if err != nil {
+		return store.Run{}, err
+	}
+	if !ok {
+		return store.Run{}, ErrNoActiveRun
+	}
+	run, err := r.store.EndRun(ctx, active.ID, NowMs(r.clock))
+	if err != nil {
+		return store.Run{}, err
+	}
+	if err := r.sched.SetProfile(ProfileLight); err != nil {
+		return run, err
+	}
+	r.bus.Publish(Event{Topic: "run.stopped", TS: run.EndedAt, Data: map[string]any{"run_id": run.ID}})
+	r.log.Info("run stopped", "run", run.ID, "name", run.Name)
+	return run, nil
+}
+
+// Active returns the active run, if any.
+func (r *Runs) Active(ctx context.Context) (store.Run, bool, error) {
+	return r.store.ActiveRun(ctx)
+}
+
+// MaxMarkNote caps the length of a mark's note.
+const MaxMarkNote = 500
+
+// AddMark stores a mark at ts (0 means now) in the active run, if any.
+// A note containing the mark keyword ("hang") is published as
+// "mark.keyword", which the incident detector (M6) listens to.
+func (r *Runs) AddMark(ctx context.Context, note, source string, ts int64) (store.Mark, error) {
+	note = strings.TrimSpace(note)
+	if len([]rune(note)) > MaxMarkNote {
+		return store.Mark{}, fmt.Errorf("note is longer than %d characters", MaxMarkNote)
+	}
+	if ts == 0 {
+		ts = NowMs(r.clock)
+	}
+	if ts < 0 {
+		return store.Mark{}, errors.New("negative timestamp")
+	}
+	m := store.Mark{TS: ts, Note: note, Source: source}
+	if run, ok, err := r.store.ActiveRun(ctx); err != nil {
+		return store.Mark{}, err
+	} else if ok {
+		m.RunID = run.ID
+	}
+	m, err := r.store.AddMark(ctx, m)
+	if err != nil {
+		return store.Mark{}, err
+	}
+	data := map[string]any{"mark_id": m.ID, "note": m.Note}
+	r.bus.Publish(Event{Topic: "mark.added", TS: m.TS, Data: data})
+	if r.keyword != "" && strings.Contains(strings.ToLower(note), r.keyword) {
+		r.bus.Publish(Event{Topic: "mark.keyword", TS: m.TS, Data: data})
+	}
+	return m, nil
+}

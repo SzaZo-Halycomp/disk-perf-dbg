@@ -4,13 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fbmon</title>
+<link rel="stylesheet" href="vendor/uplot/uPlot.min.css">
+<link rel="stylesheet" href="vendor/tabulator/tabulator.min.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="vendor/tabulator/tabulator_midnight.min.css" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
 <header class="topbar">
   <span class="brand">fbmon</span>
-  <nav>
-    <a href="#dashboard" class="active">Dashboard</a>
+  <nav id="nav">
+    <a href="#dashboard">Dashboard</a>
     <a href="#timeline">Timeline</a>
     <a href="#events">Events</a>
     <a href="#runs">Runs</a>
@@ -18,19 +21,34 @@
     <a href="#modules">Modules</a>
     <a href="#settings">Settings</a>
   </nav>
-  <span class="status">
-    Profile: <strong id="profile">–</strong>
-    <span id="health" class="pill">connecting…</span>
-  </span>
+  <div class="controls">
+    <label class="profile" title="Collection profile">
+      Profile
+      <select id="profile-select">
+        <option value="light">light</option>
+        <option value="detailed">detailed</option>
+      </select>
+    </label>
+    <span id="run-badge" class="run-badge" hidden></span>
+    <button id="run-button" type="button">Start run</button>
+    <form id="mark-form" class="mark-form">
+      <input id="mark-note" type="text" maxlength="500" placeholder="Mark note (e.g. hang)" autocomplete="off">
+      <button type="submit" class="primary">Mark</button>
+    </form>
+    <span id="health" class="pill" title="Server health">…</span>
+  </div>
 </header>
-<main>
-  <section class="empty">
-    <h1>No data yet</h1>
-    <p>fbmon is running. Charts, events and reports arrive with the next milestones.</p>
-    <p id="modules-summary"></p>
-  </section>
-</main>
+<div id="toast" class="toast" hidden></div>
+<main id="page"></main>
 <footer><span id="version"></span></footer>
+
+<script src="vendor/uplot/uPlot.iife.min.js"></script>
+<script src="vendor/tabulator/tabulator.min.js"></script>
 <script src="js/app.js"></script>
+<script src="js/timeline.js"></script>
+<script src="js/events.js"></script>
+<script src="js/runs.js"></script>
+<script src="js/modules.js"></script>
+<script>fbmon.boot();</script>
 </body>
 </html>
