@@ -4,5 +4,6 @@ Every doc in this repo is listed here. When you add a file under `docs/`, add a 
 
 | File | What's in it | Read it when |
 | --- | --- | --- |
+| [SPEC.md](SPEC.md) | fbmon specification: purpose, modules, data model, reports, deployment | Before designing or changing anything |
 | [decisions/TEMPLATE.md](decisions/TEMPLATE.md) | Empty ADR to copy | Writing a new decision |
 | [decisions/001-adopt-team-workflow.md](decisions/001-adopt-team-workflow.md) | We use the team workflow | Wondering why the rules exist |
