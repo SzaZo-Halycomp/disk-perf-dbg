@@ -106,7 +106,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - R4 (client delay) no longer blames connections that pause for the same time
-  again and again (fbmon's own polling, monitoring tools, timers).
+  again and again (fbmon's own polling, monitoring tools, timers), even when a
+  mark or an incident cuts one of those pauses short.
 
 - net-latency stores client think-time events only around incidents and marks
   instead of one for every idle connection.

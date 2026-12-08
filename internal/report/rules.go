@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -593,29 +594,38 @@ func ruleClient(e *Env) Verdict {
 	th := e.ClientGapMs
 	gap := Evidence{}
 	ok := false
-	// A connection whose pauses are all the same length is a poller
-	// (fbmon itself, a monitoring tool, a timer in the program), not a
-	// person waiting at a slow PC.
-	type flow struct{ n, minMs, maxMs float64 }
+	// A connection whose longest pause repeats is a poller (fbmon itself,
+	// a monitoring tool, a timer in the program), not a person waiting at a
+	// slow PC. Shorter pauses do not count against it: a mark or an incident
+	// starts an extra fb-mon cycle and cuts fbmon's pause short, but a poller
+	// never waits longer than its period.
+	type flow struct{ durs []float64 }
 	flows := map[string]*flow{}
 	rows := e.rows("net_stall", `SELECT ts, client_ip, client_port, duration_ms FROM net_stall
 		WHERE kind = 'client' AND ts BETWEEN ? AND ? ORDER BY duration_ms DESC LIMIT 500`, e.From, e.To)
 	key := func(r map[string]any) string { return fmt.Sprintf("%s:%d", txt(r["client_ip"]), i64(r["client_port"])) }
 	for _, r := range rows {
-		d := f64(r["duration_ms"])
 		f := flows[key(r)]
 		if f == nil {
-			f = &flow{minMs: d, maxMs: d}
+			f = &flow{}
 			flows[key(r)] = f
 		}
-		f.n++
-		f.minMs, f.maxMs = min(f.minMs, d), max(f.maxMs, d)
+		f.durs = append(f.durs, f64(r["duration_ms"]))
 	}
-	periodic := func(f *flow) bool { return f.n >= 2 && f.maxMs-f.minMs <= max(250, 0.03*f.maxMs) }
+	period := func(f *flow) float64 { return slices.Max(f.durs) }
+	periodic := func(f *flow) bool {
+		p, n := period(f), 0
+		for _, d := range f.durs {
+			if p-d <= max(250, 0.03*p) {
+				n++
+			}
+		}
+		return n >= 2
+	}
 	var pollers []string
 	for k, f := range flows {
 		if periodic(f) {
-			pollers = append(pollers, fmt.Sprintf("%s every %s", k, fmtVal(f.maxMs, "ms")))
+			pollers = append(pollers, fmt.Sprintf("%s every %s", k, fmtVal(period(f), "ms")))
 		}
 	}
 	for _, r := range rows {

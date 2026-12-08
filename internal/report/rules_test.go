@@ -202,6 +202,30 @@ func TestR4IgnoresPollers(t *testing.T) {
 	}
 }
 
+// A mark or an incident starts an extra fb-mon cycle, so the poller's last
+// pause before it is cut short (recorded on k3s-1: 5 × 9.99 s, then 6.75 s).
+// A poller never pauses longer than its period: it is still a poller.
+func TestR4PollerCutShort(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	if _, err := f.st.AddMark(f.ctx, store.Mark{TS: f.at(320), Note: "hang", Source: "ui"}); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`INSERT INTO net_stall(ts, client_ip, client_port, server_port, kind, duration_ms) VALUES
+		(?, '172.30.0.1', 57780, 3050, 'client', 9991), (?, '172.30.0.1', 57780, 3050, 'client', 9992),
+		(?, '172.30.0.1', 57780, 3050, 'client', 9995), (?, '172.30.0.1', 57780, 3050, 'client', 6746)`,
+		f.at(280), f.at(290), f.at(300), f.at(310))
+	if v := verdict(f.eval(600), "R4"); v.Fired() {
+		t.Fatalf("poller cut short fired R4: %+v", v)
+	}
+	// one long pause next to shorter ones is a client, not a poller
+	f.exec(`INSERT INTO net_stall(ts, client_ip, client_port, server_port, kind, duration_ms) VALUES
+		(?, '10.0.0.5', 50000, 3050, 'client', 12000), (?, '10.0.0.5', 50000, 3050, 'client', 6000)`, f.at(300), f.at(305))
+	if v := verdict(f.eval(600), "R4"); !v.Fired() || !strings.Contains(v.Summary, "12.0 s") {
+		t.Errorf("R4 %+v", v)
+	}
+}
+
 func TestR5Network(t *testing.T) {
 	f := newFx(t)
 	f.baseline()
