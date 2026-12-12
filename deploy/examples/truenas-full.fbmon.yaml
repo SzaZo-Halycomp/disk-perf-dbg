@@ -8,3 +8,4 @@ modules:
   net-latency: { enabled: true, interface: auto, ports: [3050, 8100] }   # or the bridge, e.g. br-2b3c3d4a8a99
   fsync-probe: { enabled: true, dir: /probe }
   fb-probe:    { enabled: true, db_path: /Optopol/fbmon_probe.fdb }
+  truenas-jobs: { enabled: true }   # url https://localhost (host network); key from TRUENAS_API_KEY

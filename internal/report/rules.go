@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -283,32 +284,39 @@ var Rules = []Rule{
 	{ID: "R3", Title: "Slow query", Kind: KindCause, Modules: []string{"fb-trace"}, Eval: ruleSlowQuery},
 	{ID: "R4", Title: "Client-side delay", Kind: KindCause, Modules: []string{"net-latency"}, Eval: ruleClient},
 	{ID: "R5", Title: "Network problem", Kind: KindCause, Modules: []string{"tcp-stats", "ping", "net-latency"}, Eval: ruleNetwork},
-	{ID: "R6", Title: "CPU / memory pressure", Kind: KindCause, Modules: []string{"host"}, Eval: rulePressure},
+	{ID: "R6", Title: "CPU / memory pressure", Kind: KindCause, Modules: []string{"host", "cgroup"}, Eval: rulePressure},
 	{ID: "R7", Title: "Long-running transaction", Kind: KindCause, Modules: []string{"fb-mon", "fb-header"}, Eval: ruleLongTx},
-	{ID: "R8", Title: "ZFS stall", Kind: KindCause, Modules: []string{"zfs"}, Eval: notBuilt},
-	{ID: "R9", Title: "Background job overlap", Kind: KindCause, Modules: []string{"truenas-jobs"}, Eval: notBuilt},
+	{ID: "R8", Title: "ZFS stall", Kind: KindCause, Modules: []string{"zfs"}, Eval: ruleZFS},
+	{ID: "R9", Title: "Background job overlap", Kind: KindCause, Modules: []string{"truenas-jobs"}, Eval: ruleJobs},
 	{ID: "R10", Title: "Event channel missing", Kind: KindFinding, Modules: []string{"tcp-stats"}, Eval: ruleEvents},
 	{ID: "R11", Title: "Config risk", Kind: KindFinding, Modules: []string{"fb-header", "smart"}, Eval: ruleConfig},
 }
 
 // Thresholds of the rules that SPEC §7.3 names.
 const (
-	fsyncP95Ms      = 50.0
-	diskAwaitMs     = 100.0
-	psiIOFullPct    = 10.0
-	traceCommitMs   = 1000.0
-	heavyFetchesS   = 20000.0 // fetches per second of a statement that works, not waits
-	heavyReads      = 10000.0
-	pingRTTMs       = 50.0
-	tcpRTTMs        = 50.0
-	psiCPUSomePct   = 50.0
-	psiMemFullPct   = 5.0
-	cpuStealPct     = 10.0
-	swapGrowthMB    = 100.0
-	longTxS         = 3600.0
-	longishTxS      = 600.0
-	gapGrowth       = 1000.0
-	backoutsPerS    = 100.0
+	fsyncP95Ms     = 50.0
+	diskAwaitMs    = 100.0
+	psiIOFullPct   = 10.0
+	traceCommitMs  = 1000.0
+	heavyFetchesS  = 20000.0 // fetches per second of a statement that works, not waits
+	heavyReads     = 10000.0
+	pingRTTMs      = 50.0
+	tcpRTTMs       = 50.0
+	psiCPUSomePct  = 50.0
+	psiMemFullPct  = 5.0
+	cpuStealPct    = 10.0
+	swapGrowthMB   = 100.0
+	longTxS        = 3600.0
+	longishTxS     = 600.0
+	gapGrowth      = 1000.0
+	backoutsPerS   = 100.0
+	txgSlowMs      = 5000.0 // R8 (SPEC §7.3)
+	txgSlowishMs   = 2000.0 // the zfs module's slow-txg log threshold
+	cgThrottledPct = 10.0
+	cgMemLimitPct  = 95.0
+	loadCyclesPerH = 20.0 // smart.LoadCycleAlertPerH
+	// nearSymptomMs: a slow txg this close to the worst symptom overlaps it.
+	nearSymptomMs   = 60000
 	sustainedPoints = 2
 	// clientSeenMs: how near a TCP sample must be for a client to count as
 	// still connected.
@@ -586,15 +594,57 @@ func ruleClient(e *Env) Verdict {
 	th := e.ClientGapMs
 	gap := Evidence{}
 	ok := false
-	for _, r := range e.rows("net_stall", `SELECT ts, client_ip, duration_ms FROM net_stall
-		WHERE kind = 'client' AND ts BETWEEN ? AND ? ORDER BY duration_ms DESC LIMIT 1`, e.From, e.To) {
+	// A connection whose longest pause repeats is a poller (fbmon itself,
+	// a monitoring tool, a timer in the program), not a person waiting at a
+	// slow PC. Shorter pauses do not count against it: a mark or an incident
+	// starts an extra fb-mon cycle and cuts fbmon's pause short, but a poller
+	// never waits longer than its period.
+	type flow struct{ durs []float64 }
+	flows := map[string]*flow{}
+	rows := e.rows("net_stall", `SELECT ts, client_ip, client_port, duration_ms FROM net_stall
+		WHERE kind = 'client' AND ts BETWEEN ? AND ? ORDER BY duration_ms DESC LIMIT 500`, e.From, e.To)
+	key := func(r map[string]any) string { return fmt.Sprintf("%s:%d", txt(r["client_ip"]), i64(r["client_port"])) }
+	for _, r := range rows {
+		f := flows[key(r)]
+		if f == nil {
+			f = &flow{}
+			flows[key(r)] = f
+		}
+		f.durs = append(f.durs, f64(r["duration_ms"]))
+	}
+	period := func(f *flow) float64 { return slices.Max(f.durs) }
+	periodic := func(f *flow) bool {
+		p, n := period(f), 0
+		for _, d := range f.durs {
+			if p-d <= max(250, 0.03*p) {
+				n++
+			}
+		}
+		return n >= 2
+	}
+	var pollers []string
+	for k, f := range flows {
+		if periodic(f) {
+			pollers = append(pollers, fmt.Sprintf("%s every %s", k, fmtVal(period(f), "ms")))
+		}
+	}
+	for _, r := range rows {
+		if periodic(flows[key(r)]) {
+			continue
+		}
 		d := f64(r["duration_ms"])
 		gap = Evidence{Module: "net-latency", Metric: "client think time", Value: d, Unit: "ms", Threshold: th, Hit: d >= th,
 			TS: i64(r["ts"]), Text: fmt.Sprintf("client %s sent nothing for %s after an answer, at %s", txt(r["client_ip"]),
 				fmtVal(d, "ms"), fmtClock(i64(r["ts"])))}
 		ok = true
+		break
 	}
 	long := v.add(gap, ok)
+	if len(pollers) > 0 {
+		sort.Strings(pollers)
+		v.Evidence = append(v.Evidence, Evidence{Module: "net-latency", Metric: "pollers",
+			Text: "left out, regular pauses (pollers): " + strings.Join(pollers, ", ")})
+	}
 	stall, okStall := e.stall()
 	stalled := v.add(stall, okStall)
 	probe, okProbe := e.metric("fbprobe.commit_ms", aggMax, float64(e.Th.ProbeCommitMs), nil)
@@ -723,7 +773,10 @@ func rulePressure(e *Env) Verdict {
 	mem := v.add(e.metric("psi.full_pct", aggP95, psiMemFullPct, res("memory")))
 	steal := v.add(e.metric("cpu.steal_pct", aggP95, cpuStealPct, nil))
 	swap := v.add(e.metric("swap.used_mb", aggGrowth, swapGrowthMB, nil))
-	k := hits(cpu, mem, steal, swap)
+	thr := v.add(e.metric("cg.throttled_pct", aggP95, cgThrottledPct, nil))
+	lim := v.add(e.metric("cg.mem_limit_pct", aggMax, cgMemLimitPct, nil))
+	oom := v.add(e.metric("cg.oom_kills", aggMax, 0, nil))
+	k := hits(cpu, mem, steal, swap, thr, lim, oom)
 	if k == 0 {
 		return v
 	}
@@ -733,8 +786,8 @@ func rulePressure(e *Env) Verdict {
 			why = append(why, ev.Text)
 		}
 	}
-	v.fire(0.3+0.2*float64(k), "The host was short of CPU or memory: "+strings.Join(why, "; ")+".")
-	v.Hint = "Check what else runs on the host (VMs, apps, scrubs) and the container's CPU and memory limits."
+	v.fire(min(0.9, 0.3+0.2*float64(k)), "The host or a container was short of CPU or memory: "+strings.Join(why, "; ")+".")
+	v.Hint = "Check what else runs on the host (VMs, apps, scrubs) and the containers' CPU and memory limits (cg.* metrics)."
 	return v
 }
 
@@ -777,9 +830,118 @@ func ruleLongTx(e *Env) Verdict {
 }
 
 // notBuilt is a rule whose module comes with a later milestone (M8).
-func notBuilt(e *Env) Verdict {
+// symptom returns the worst sign that requests waited: a server response
+// stall, fb-probe's own slow commit or a slow application commit; ok is
+// false when there was none.
+func (e *Env) symptom() (Evidence, bool) {
+	var best Evidence
+	found := false
+	consider := func(ev Evidence, ok bool) {
+		if ok && ev.Hit && (!found || ev.Value/ev.Threshold > best.Value/best.Threshold) {
+			best, found = ev, true
+		}
+	}
+	consider(e.stall())
+	consider(e.metric("fbprobe.commit_ms", aggMax, float64(e.Th.ProbeCommitMs), nil))
+	consider(e.metric("fbtrace.max_commit_ms", aggMax, traceCommitMs, nil))
+	return best, found
+}
+
+func ruleZFS(e *Env) Verdict {
 	v := e.verdict()
-	v.Status, v.Summary = StatusNotEvaluated, "The rule comes with the platform modules (M8)."
+	// every txg whose sync overlapped the window (ts is when it finished)
+	rows := e.rows("zfs_txg", `SELECT ts, pool, txg, stime_ms, ndirty FROM zfs_txg WHERE ts >= ? AND ts - stime_ms <= ?
+		AND stime_ms > ? ORDER BY stime_ms DESC LIMIT 20`, e.From, e.To, txgSlowishMs)
+	if len(rows) == 0 {
+		if ev, ok := e.metric("zfs.txg_sync_max_ms", aggMax, txgSlowMs, nil); ok {
+			v.add(ev, ok)
+		}
+		return v
+	}
+	worst := rows[0]
+	ms := f64(worst["stime_ms"])
+	v.Evidence = append(v.Evidence, Evidence{Module: "zfs", Metric: "zfs_txg", Value: ms, Unit: "ms", Threshold: txgSlowMs,
+		TS: i64(worst["ts"]), Hit: ms > txgSlowMs,
+		Text: fmt.Sprintf("pool %s txg %d synced in %s (%s dirty) at %s; %d txg(s) over %s", txt(worst["pool"]),
+			i64(worst["txg"]), fmtVal(ms, "ms"), fmtVal(f64(worst["ndirty"])/(1<<20), "MiB"), fmtClock(i64(worst["ts"])),
+			len(rows), fmtVal(txgSlowishMs, "ms"))})
+	sym, okSym := e.symptom()
+	if okSym {
+		v.Evidence = append(v.Evidence, sym)
+	}
+	if !okSym && e.Incident == nil {
+		v.Summary = "ZFS synced slowly, but no request or commit waited long for it."
+		return v
+	}
+	near := e.Incident != nil
+	for _, r := range rows {
+		end := i64(r["ts"])
+		start := end - int64(f64(r["stime_ms"]))
+		if f64(r["stime_ms"]) > txgSlowMs && okSym && sym.TS >= start-nearSymptomMs && sym.TS <= end+nearSymptomMs {
+			near = true
+		}
+	}
+	var conf float64
+	switch {
+	case ms > txgSlowMs && near:
+		conf = 0.85
+	case ms > txgSlowMs:
+		conf = 0.6
+	default:
+		conf = 0.45
+	}
+	v.fire(conf, fmt.Sprintf("ZFS took %s to write a transaction group to pool %s: every sync write waited for it.",
+		fmtVal(ms, "ms"), txt(worst["pool"])))
+	v.Hint = "Find what loads the pool (scrub, snapshots, other apps' writes, an SMR or failing disk); " +
+		"check the pool's disks' latency and sync settings of the database dataset."
+	return v
+}
+
+func ruleJobs(e *Env) Verdict {
+	v := e.verdict()
+	rows := e.rows("truenas_job", `SELECT ts_start, ts_end, method, description, state FROM truenas_job
+		WHERE heavy = 1 AND ts_start <= ? AND (ts_end IS NULL OR ts_end >= ?) ORDER BY ts_start LIMIT 20`, e.To, e.From)
+	if len(rows) == 0 {
+		return v
+	}
+	scan := false
+	var names []string
+	for _, r := range rows {
+		m := txt(r["method"])
+		if strings.HasPrefix(m, "pool.scan.") {
+			scan = true
+		}
+		name := txt(r["description"])
+		if name == "" {
+			name = m
+		}
+		end := "still running"
+		if i64(r["ts_end"]) > 0 {
+			end = "until " + fmtClock(i64(r["ts_end"]))
+		}
+		names = append(names, name)
+		v.Evidence = append(v.Evidence, Evidence{Module: "truenas-jobs", Metric: "truenas_job", Hit: true, TS: i64(r["ts_start"]),
+			Text: fmt.Sprintf("%s (%s) from %s, %s", name, m, fmtClock(i64(r["ts_start"])), end)})
+	}
+	sym, okSym := e.symptom()
+	if okSym {
+		v.Evidence = append(v.Evidence, sym)
+	}
+	if !okSym && e.Incident == nil {
+		v.Summary = strings.Join(names, ", ") + " ran, but no request or commit waited long."
+		return v
+	}
+	conf := 0.5
+	if scan {
+		conf = 0.6
+	}
+	psi := v.add(e.metric("psi.full_pct", aggMax, psiIOFullPct, func(s Series) bool { return s.Label("resource") == "io" }))
+	aw := v.add(e.metric("disk.w_await_ms", aggMax, diskAwaitMs, nil))
+	if psi || aw {
+		conf += 0.15
+	}
+	v.fire(conf, "Background work on the NAS ran during the hang: "+strings.Join(names, ", ")+".")
+	v.Hint = "Move scrubs, snapshots, replication and app updates out of working hours (TrueNAS → Data Protection)."
 	return v
 }
 
@@ -825,24 +987,94 @@ func ruleEvents(e *Env) Verdict {
 
 func ruleConfig(e *Env) Verdict {
 	v := e.verdict()
+	conf := 0.0
+	var why []string
+	var hints []string
 	fw := ""
 	for _, r := range e.rows("config_change", `SELECT new FROM config_change WHERE key = 'forced_writes' AND ts <= ?
 		ORDER BY ts DESC LIMIT 1`, e.To) {
 		fw = strings.ToLower(txt(r["new"]))
 	}
-	if fw == "" {
-		return v
+	if fw != "" {
+		off := fw == "off" || fw == "0" || fw == "false"
+		v.Evidence = append(v.Evidence, Evidence{Module: "fb-header", Metric: "forced_writes", Hit: off,
+			Text: "forced writes: " + fw})
+		if off {
+			conf = 0.7
+			why = append(why, "forced writes are off: a power loss or crash can corrupt the database")
+			hints = append(hints, "turn forced writes on (gfix -write sync); fix slow syncs at the disk instead")
+		}
 	}
-	off := fw == "off" || fw == "0" || fw == "false"
-	v.Evidence = append(v.Evidence, Evidence{Module: "fb-header", Metric: "forced_writes", Hit: off,
-		Text: "forced writes: " + fw})
-	if !e.Avail["smart"] { // R11 needs it only for the disk part
+	if !e.Avail["smart"] {
 		v.Evidence = append(v.Evidence, Evidence{Module: "smart", Metric: "SMR / load cycles",
 			Text: "SMR disks and load cycles: not evaluated (module smart not available)"})
+		if conf > 0 {
+			v.fire(conf, upperFirst(strings.Join(why, "; "))+".")
+			v.Hint = upperFirst(strings.Join(hints, "; ")) + "."
+		}
+		return v
 	}
-	if off {
-		v.fire(0.7, "Forced writes are off: a power loss or crash can corrupt the database.")
-		v.Hint = "Turn forced writes on (gfix -write sync); fix slow syncs at the disk instead."
+	// the newest reading of each disk up to the end of the window
+	disks := e.rows("smart_snapshot", `SELECT s.dev, s.model, s.smr, s.smr_reason, s.load_cycles_h FROM smart_snapshot s
+		WHERE s.state = 'ok' AND s.ts = (SELECT MAX(ts) FROM smart_snapshot WHERE dev = s.dev AND state = 'ok' AND ts <= ?)`, e.To)
+	written := map[string]float64{}
+	for _, s := range e.S("disk.w_s") {
+		mx, _ := s.Max()
+		written[s.Label("dev")] = mx
+	}
+	var smr, smrWritten, cycling []string
+	for _, d := range disks {
+		dev, model := txt(d["dev"]), txt(d["model"])
+		if i64(d["smr"]) == 1 {
+			smr = append(smr, dev)
+			hit := written[dev] > 0
+			if hit {
+				smrWritten = append(smrWritten, dev)
+			}
+			v.Evidence = append(v.Evidence, Evidence{Module: "smart", Metric: "smr{dev=" + dev + "}", Hit: true,
+				Text: fmt.Sprintf("%s %s is SMR (%s)%s", dev, model, txt(d["smr_reason"]),
+					map[bool]string{true: fmt.Sprintf(", written up to %.0f/s in the range", written[dev]), false: ""}[hit])})
+		}
+	}
+	if lc, ok := e.metric("smart.load_cycles_per_h", aggMax, loadCyclesPerH, nil); ok {
+		v.add(lc, ok)
+		if lc.Hit {
+			cycling = append(cycling, lc.Metric)
+		}
+	} else {
+		for _, d := range disks {
+			if r := f64(d["load_cycles_h"]); r > loadCyclesPerH {
+				cycling = append(cycling, txt(d["dev"]))
+				v.Evidence = append(v.Evidence, Evidence{Module: "smart", Metric: "load_cycles_h", Value: r, Unit: "/h",
+					Threshold: loadCyclesPerH, Hit: true, Text: fmt.Sprintf("%s parks its heads %.0f times an hour", txt(d["dev"]), r)})
+			}
+		}
+	}
+	switch {
+	case len(smrWritten) > 0:
+		conf = max(conf, 0.65)
+		why = append(why, "SMR disk(s) "+strings.Join(smrWritten, ", ")+" took writes: they stall for seconds while they rewrite shingles")
+		hints = append(hints, "keep the database off SMR disks (move it to a pool of CMR disks or SSDs)")
+	case len(smr) > 0:
+		conf = max(conf, 0.45)
+		why = append(why, "SMR disk(s) "+strings.Join(smr, ", ")+" in the system")
+		hints = append(hints, "make sure the database's pool has no SMR disks")
+	}
+	if len(cycling) > 0 {
+		conf = max(conf, 0.5)
+		why = append(why, fmt.Sprintf("more than %.0f load cycles an hour (%s): the heads park and unpark, every unpark costs latency", loadCyclesPerH, strings.Join(cycling, ", ")))
+		hints = append(hints, "turn off aggressive head parking (APM 254 or 255, or the vendor's idle timer, e.g. WD idle3)")
+	}
+	if conf > 0 {
+		v.fire(conf, upperFirst(strings.Join(why, "; "))+".")
+		v.Hint = upperFirst(strings.Join(hints, "; ")) + "."
 	}
 	return v
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }

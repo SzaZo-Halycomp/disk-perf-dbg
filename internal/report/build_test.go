@@ -147,3 +147,30 @@ func TestReportAnonymized(t *testing.T) {
 		t.Errorf("client map not kept locally: %v", err)
 	}
 }
+
+func TestReportPlatformSection(t *testing.T) {
+	f := newFx(t)
+	f.baseline() // a pool, a CMR disk and the fb-dev container
+	f.series("cgroup", "cg.cpu_pct", "%", fbdev, 300, 10, 80, 95, 60)
+	f.exec(`INSERT INTO truenas_job(ts_start, ts_end, job_id, method, description, state, heavy)
+		VALUES (?, NULL, 'pool:tank:scrub:1', 'pool.scan.scrub', 'scrub of pool tank', 'SCANNING', 1)`, f.at(100))
+	files, _ := buildZip(t, f, false)
+	var html, md string
+	for name, body := range files {
+		switch {
+		case strings.HasSuffix(name, "report.html"):
+			html = body
+		case strings.HasSuffix(name, "summary.md"):
+			md = body
+		}
+	}
+	for _, want := range []string{"NAS: ZFS, disk health, containers, jobs", "tank", "WDC WD40EFRX-68N32N0", "fb-dev",
+		"scrub of pool tank"} {
+		if !strings.Contains(html, want) || !strings.Contains(md, want) {
+			t.Errorf("%q missing (html %v, md %v)", want, strings.Contains(html, want), strings.Contains(md, want))
+		}
+	}
+	if strings.Contains(md, "%!") || strings.Contains(html, "%!") {
+		t.Error("format verb error in the output")
+	}
+}

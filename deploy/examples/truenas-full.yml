@@ -6,18 +6,18 @@ services:
     network_mode: host
     pid: host
     cap_add: [NET_RAW, NET_ADMIN, SYS_ADMIN, SYS_RAWIO]
-    devices:                          # for smart; list every disk you want SMART data from
-      - /dev/sda
-      - /dev/sdb
-      - /dev/sdc
-      - /dev/sdd
-      - /dev/nvme0
-      - /dev/nvme1
+    devices:                          # for smart: every disk (names as in /sys/block), read-only
+      - /dev/sda:/dev/sda:r
+      - /dev/sdb:/dev/sdb:r
+      - /dev/sdc:/dev/sdc:r
+      - /dev/sdd:/dev/sdd:r
+      - /dev/nvme0n1:/dev/nvme0n1:r
+      - /dev/nvme1n1:/dev/nvme1n1:r
     # privileged: true                # simpler alternative to cap_add + devices
     environment:
       TZ: Europe/Budapest
       FB_PASSWORD: masterkey
-      TRUENAS_API_KEY: ""             # optional: Settings → API Keys in TrueNAS
+      TRUENAS_API_KEY: ""             # optional, for truenas-jobs: Settings → API Keys in TrueNAS
     volumes:
       - /mnt/<pool>/fbmon/config:/config
       - /mnt/<pool>/fbmon/data:/data

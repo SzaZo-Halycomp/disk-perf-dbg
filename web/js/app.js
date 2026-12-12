@@ -54,6 +54,15 @@ const fbmon = (function () {
 
   const pad = (n) => String(n).padStart(2, "0");
 
+  // fmtNum shows a table number without float noise: integers as they are,
+  // others with at most 3 significant decimals (7485.8069 → 7486, 0.0108 → 0.0108).
+  function fmtNum(v) {
+    if (typeof v !== "number" || Number.isInteger(v)) return String(v);
+    const a = Math.abs(v);
+    if (a >= 100) return String(Math.round(v));
+    return String(Number(v.toPrecision(3)));
+  }
+
   function fmtTime(ms, withDate) {
     if (!ms) return "";
     const d = new Date(ms);
@@ -297,7 +306,7 @@ const fbmon = (function () {
   }
 
   return {
-    $, h, api, toast, fmtTime, fmtAgo, go, page, boot,
+    $, h, api, toast, fmtTime, fmtNum, fmtAgo, go, page, boot,
     rangePicker, resolveRange, rangeFromParams,
     startRun, stopRun, refreshStatus,
     status: () => status,

@@ -42,3 +42,11 @@ services:
       CLIENTS: 4
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on: [firebird]
+
+# A fixed subnet: Docker's automatic pick can be 192.168.0.0/20, which hides a
+# 192.168.x.x LAN (e.g. the TrueNAS API for truenas-jobs) from the host.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

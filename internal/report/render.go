@@ -75,6 +75,16 @@ var funcs = template.FuncMap{
 		return "no"
 	},
 	"f": func(v int64) float64 { return float64(v) },
+	// opt shows an optional value: "–" when it was not reported
+	"opt": func(v *float64, unit string) string {
+		if v == nil {
+			return "–"
+		}
+		if unit == "" {
+			return fmtNum(*v)
+		}
+		return fmtVal(*v, unit)
+	},
 }
 
 func renderHTML(rep Report, loc *time.Location) ([]byte, error) {
@@ -230,6 +240,55 @@ func renderMarkdown(rep Report, loc *time.Location) string {
 		p("\nfirebird.log (most frequent):\n\n")
 		for _, l := range f.LogTop {
 			p("- %d× %s: %s (last %s)\n", l.Count, l.Severity, l.Message, v.T(l.Last))
+		}
+	}
+	pl := rep.Platform
+	if len(pl.Pools) > 0 || len(pl.SMART) > 0 || len(pl.Containers) > 0 || len(pl.Jobs) > 0 || pl.ARCSizeMB.N > 0 {
+		p("\n## NAS: ZFS, disk health, containers, jobs\n\n")
+		for _, z := range pl.Pools {
+			p("- pool %s: %d txgs, sync p95 %s, max %s, %d over 2 s, dirty max %s\n", z.Pool, z.Txgs,
+				fmtVal(z.SyncP95Ms, "ms"), fmtVal(z.SyncMaxMs, "ms"), z.SlowTxgs, fmtVal(z.DirtyMaxMB, "MiB"))
+		}
+		if pl.ARCSizeMB.N > 0 {
+			p("- ZFS ARC size %s; hit ratio %s\n", fmtStat(pl.ARCSizeMB, "MiB"), fmtStat(pl.ARCHitPct, "%"))
+		}
+		opt := func(v *float64) string {
+			if v == nil {
+				return "–"
+			}
+			return fmtNum(*v)
+		}
+		for _, d := range pl.SMART {
+			smr := "no"
+			if d.SMR {
+				smr = "YES (" + d.SMRReason + ")"
+			}
+			p("- disk %s %s (%s): SMR %s, %s °C, %s power-on h, load cycles %s (%s/h), reallocated %s, pending %s, CRC %s",
+				d.Dev, d.Model, d.State, smr, opt(d.Temp), opt(d.POH), opt(d.LoadCycles), opt(d.LoadCyclesH),
+				opt(d.Realloc), opt(d.Pending), opt(d.CRC))
+			if d.APM != "" {
+				p(", APM %s", d.APM)
+			}
+			if d.Alert != "" {
+				p(", ALERT: %s", d.Alert)
+			}
+			p("\n")
+		}
+		for _, c := range pl.Containers {
+			p("- container %s: CPU p95 %s, throttled max %s, memory max %s (%s of limit), I/O pressure max %s, OOM kills %d\n",
+				c.Name, fmtVal(c.CPUPct.P95, "%"), fmtVal(c.ThrottledPc.Max, "%"), fmtVal(c.MemMB.Max, "MiB"),
+				fmtVal(c.MemLimitPct.Max, "%"), fmtVal(c.IOFullPct.Max, "%"), c.OOMKills)
+		}
+		for _, j := range pl.Jobs {
+			end := "running"
+			if j.End > 0 {
+				end = v.T(j.End)
+			}
+			heavy := ""
+			if j.Heavy {
+				heavy = " (loads the pools)"
+			}
+			p("- TrueNAS job %s [%s] %s – %s, %s%s\n", j.Description, j.Method, v.T(j.Start), end, j.State, heavy)
 		}
 	}
 	p("\n## Modules\n\n")

@@ -79,13 +79,35 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `make scenario S=slowdisk|netdelay|lockwait|noindex|longtx`: SPEC §12 fault
   scenarios against `make test-up`; each checks the report's top verdict. Recorded
   runs in `testdata/report/` replay in the tests.
+- fbmon M8 platform modules: `cgroup` (per Docker container: CPU and throttling,
+  memory against its limit, OOM kills, cpu/io/memory pressure, I/O), `zfs` (ARC size
+  and hit ratio; every transaction group with its open/quiesce/wait/sync times, per
+  pool sync max, dirty max and txg rate; pool state changes), `smart` (hourly
+  smartctl without waking disks in standby: temperature, power-on hours, load cycles
+  per hour, reallocated/pending sectors, CRC errors, APM, SMR detection; alerts on
+  more than 20 load cycles an hour and on new bad sectors), `truenas-jobs` (TrueNAS
+  jobs and pool scrubs/resilvers over the API, 25.04+ JSON-RPC or the older
+  protocol; "heavy" jobs that load the pools).
+- Rules R8 (ZFS stall: a slow txg sync while requests waited) and R9 (a TrueNAS
+  background job during the problem); R6 also judges container throttling, memory
+  limits and OOM kills; R11 names SMR disks that were written and high load-cycle
+  rates. The report has a "NAS" section (pools, SMART, containers, jobs) and the new
+  tables as CSV.
+- `make scenario S=zfsstall` (throwaway pool behind a slow device → R8). `make
+  test-up` gives the container read-only access to the host disks for smart, and the
+  TrueNAS URL and key from `deploy/dev/truenas.env` when it exists.
 
 ### Changed
 
+- Event tables show numbers without float noise (7486 instead of 7485.8069…).
 - Rules and report sections live in `internal/report` instead of the modules; the
   module interface no longer has `Rules()` and `ReportSection()` (ADR 003).
 
 ### Fixed
+
+- R4 (client delay) no longer blames connections that pause for the same time
+  again and again (fbmon's own polling, monitoring tools, timers), even when a
+  mark or an incident cuts one of those pauses short.
 
 - net-latency stores client think-time events only around incidents and marks
   instead of one for every idle connection.

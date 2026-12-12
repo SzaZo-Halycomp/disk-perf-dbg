@@ -37,6 +37,7 @@ type Report struct {
 	PSIIO      Stat          `json:"psi_io_full_pct"`
 	Clients    []ClientRow   `json:"network_per_client"`
 	Firebird   FirebirdRep   `json:"firebird"`
+	Platform   PlatformRep   `json:"platform"`
 	Modules    []ModuleRow   `json:"modules"`
 	Charts     []Chart       `json:"-"`
 }
@@ -117,6 +118,65 @@ type CommitStats struct {
 	TraceP95Ms float64 `json:"trace_p95_ms"`
 	Probe      Stat    `json:"probe_commit_ms"`
 	ProbeSlow  int     `json:"probe_slow_steps"`
+}
+
+// PlatformRep is the NAS side: ZFS, SMART, containers, TrueNAS jobs.
+type PlatformRep struct {
+	Pools      []PoolRow      `json:"zfs_pools,omitempty"`
+	ARCHitPct  Stat           `json:"zfs_arc_hit_pct"`
+	ARCSizeMB  Stat           `json:"zfs_arc_size_mb"`
+	SMART      []SmartRow     `json:"smart,omitempty"`
+	Containers []ContainerRow `json:"containers,omitempty"`
+	Jobs       []JobRow       `json:"truenas_jobs,omitempty"`
+}
+
+// PoolRow sums up one pool's transaction groups.
+type PoolRow struct {
+	Pool       string  `json:"pool"`
+	Txgs       int     `json:"txgs"`
+	SyncP95Ms  float64 `json:"sync_p95_ms"`
+	SyncMaxMs  float64 `json:"sync_max_ms"`
+	SlowTxgs   int     `json:"txgs_over_2s"`
+	DirtyMaxMB float64 `json:"dirty_max_mb"`
+}
+
+// SmartRow is one disk's newest SMART reading up to the end of the range.
+type SmartRow struct {
+	Dev         string   `json:"dev"`
+	State       string   `json:"state"`
+	Model       string   `json:"model"`
+	SMR         bool     `json:"smr"`
+	SMRReason   string   `json:"smr_reason,omitempty"`
+	Temp        *float64 `json:"temp_c,omitempty"`
+	POH         *float64 `json:"power_on_hours,omitempty"`
+	LoadCycles  *float64 `json:"load_cycles,omitempty"`
+	LoadCyclesH *float64 `json:"load_cycles_per_h,omitempty"`
+	Realloc     *float64 `json:"reallocated,omitempty"`
+	Pending     *float64 `json:"pending,omitempty"`
+	CRC         *float64 `json:"crc_errors,omitempty"`
+	APM         string   `json:"apm,omitempty"`
+	Alert       string   `json:"alert,omitempty"`
+}
+
+// ContainerRow is one container's cgroup view.
+type ContainerRow struct {
+	Name        string `json:"name"`
+	CPUPct      Stat   `json:"cpu_pct"`
+	ThrottledPc Stat   `json:"throttled_pct"`
+	MemMB       Stat   `json:"mem_mb"`
+	MemLimitPct Stat   `json:"mem_limit_pct"`
+	IOFullPct   Stat   `json:"psi_io_full_pct"`
+	OOMKills    int    `json:"oom_kills"`
+}
+
+// JobRow is a TrueNAS job that overlapped the range.
+type JobRow struct {
+	Start       int64  `json:"started"`
+	End         int64  `json:"ended,omitempty"`
+	Method      string `json:"method"`
+	Description string `json:"description"`
+	State       string `json:"state"`
+	Heavy       bool   `json:"heavy"`
 }
 
 // DiskRow is one device's latency and load.
@@ -224,7 +284,7 @@ type Line struct {
 }
 
 // chartMetrics are the bottleneck signals of a mini chart.
-var chartMetrics = []string{"net.resp_max_ms", "fbprobe.commit_ms", "fsync.p95_ms", "disk.w_await_ms",
+var chartMetrics = []string{"net.resp_max_ms", "fbprobe.commit_ms", "fsync.p95_ms", "disk.w_await_ms", "zfs.txg_sync_max_ms",
 	"psi.full_pct", "fblock.pending_owners", "fb.oldest_tx_age_s", "ping.rtt_max_ms"}
 
 // collector builds a Report from the store.
@@ -396,6 +456,80 @@ func (c *collector) commits() CommitStats {
 		cs.ProbeSlow = int(i64(r["n"]))
 	}
 	return cs
+}
+
+func (c *collector) platform() PlatformRep {
+	var p PlatformRep
+	byPool := map[string][]float64{}
+	dirty := map[string]float64{}
+	for _, r := range c.rows("zfs_txg", `SELECT pool, stime_ms, ndirty FROM zfs_txg WHERE ts BETWEEN ? AND ?`, c.from, c.to) {
+		pool := txt(r["pool"])
+		byPool[pool] = append(byPool[pool], f64(r["stime_ms"]))
+		dirty[pool] = max(dirty[pool], f64(r["ndirty"])/(1<<20))
+	}
+	for pool, v := range byPool {
+		s := Series{V: v}
+		mx, _ := s.Max()
+		p.Pools = append(p.Pools, PoolRow{Pool: pool, Txgs: len(v), SyncP95Ms: round2(s.Quantile(0.95)), SyncMaxMs: round2(mx),
+			SlowTxgs: s.Above(2000), DirtyMaxMB: round2(dirty[pool])})
+	}
+	sort.Slice(p.Pools, func(i, j int) bool { return p.Pools[i].Pool < p.Pools[j].Pool })
+	p.ARCHitPct = statOf(c.series("zfs.arc_hit_pct"))
+	p.ARCSizeMB = statOf(c.series("zfs.arc_size_mb"))
+
+	num := func(v any) *float64 {
+		if v == nil {
+			return nil
+		}
+		f := round2(f64(v))
+		return &f
+	}
+	for _, r := range c.rows("smart_snapshot", `SELECT * FROM smart_snapshot s WHERE s.ts = (SELECT MAX(ts) FROM smart_snapshot
+		WHERE dev = s.dev AND ts <= ?) ORDER BY dev`, c.to) {
+		p.SMART = append(p.SMART, SmartRow{Dev: txt(r["dev"]), State: txt(r["state"]), Model: txt(r["model"]),
+			SMR: i64(r["smr"]) == 1, SMRReason: txt(r["smr_reason"]), Temp: num(r["temp"]), POH: num(r["poh"]),
+			LoadCycles: num(r["load_cycles"]), LoadCyclesH: num(r["load_cycles_h"]), Realloc: num(r["realloc"]),
+			Pending: num(r["pending"]), CRC: num(r["crc"]), APM: txt(r["apm"]), Alert: txt(r["alert"])})
+	}
+
+	byName := map[string]*ContainerRow{}
+	get := func(n string) *ContainerRow {
+		if byName[n] == nil {
+			byName[n] = &ContainerRow{Name: n}
+		}
+		return byName[n]
+	}
+	for name, set := range map[string]func(*ContainerRow, Stat){
+		"cg.cpu_pct":       func(r *ContainerRow, s Stat) { r.CPUPct = s },
+		"cg.throttled_pct": func(r *ContainerRow, s Stat) { r.ThrottledPc = s },
+		"cg.mem_mb":        func(r *ContainerRow, s Stat) { r.MemMB = s },
+		"cg.mem_limit_pct": func(r *ContainerRow, s Stat) { r.MemLimitPct = s },
+		"cg.oom_kills":     func(r *ContainerRow, s Stat) { r.OOMKills = int(s.Max) },
+	} {
+		for _, s := range c.series(name) {
+			set(get(s.Label("container")), statOf([]Series{s}))
+		}
+	}
+	for _, s := range c.series("cg.psi_full_pct") {
+		if s.Label("resource") == "io" {
+			get(s.Label("container")).IOFullPct = statOf([]Series{s})
+		}
+	}
+	for _, r := range byName {
+		p.Containers = append(p.Containers, *r)
+	}
+	// the busiest first; a NAS runs many idle apps
+	sort.Slice(p.Containers, func(i, j int) bool { return p.Containers[i].CPUPct.P95 > p.Containers[j].CPUPct.P95 })
+	if len(p.Containers) > 15 {
+		p.Containers = p.Containers[:15]
+	}
+
+	for _, r := range c.rows("truenas_job", `SELECT ts_start, ts_end, method, description, state, heavy FROM truenas_job
+		WHERE ts_start <= ? AND (ts_end IS NULL OR ts_end >= ?) ORDER BY heavy DESC, ts_start LIMIT 50`, c.to, c.from) {
+		p.Jobs = append(p.Jobs, JobRow{Start: i64(r["ts_start"]), End: i64(r["ts_end"]), Method: txt(r["method"]),
+			Description: c.anon.Text(txt(r["description"])), State: txt(r["state"]), Heavy: i64(r["heavy"]) == 1})
+	}
+	return p
 }
 
 func (c *collector) disks() []DiskRow {
