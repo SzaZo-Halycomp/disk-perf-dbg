@@ -135,7 +135,10 @@
 
   // fit sizes each chart to its own box (the grid has one or two columns).
   function fit(plots) {
-    for (const p of plots) p.setSize({ width: chartWidth(p.root.parentElement), height: 180 });
+    for (const p of plots) {
+      const box = p.root.parentElement; // null once a reload replaced the chart
+      if (box) p.setSize({ width: chartWidth(box), height: 180 });
+    }
   }
 
   // view: {marks(), incidents(), onSelect(from, to)}.
@@ -193,8 +196,7 @@
     const step = Math.max(1000, Math.ceil((rng.to - rng.from) / width));
     try {
       const [set, marks, incidents] = await Promise.all([
-        names.length ? api("GET", "metrics/query?" + new URLSearchParams({
-          names: names.join(","), from: rng.from, to: rng.to, step })) : null,
+        names.length ? queryAll(names, rng, step) : null, // the API takes 50 names a call
         api("GET", "marks?" + new URLSearchParams({ from: rng.from, to: rng.to })),
         api("GET", "incidents?" + new URLSearchParams({ from: rng.from, to: rng.to })),
       ]);
