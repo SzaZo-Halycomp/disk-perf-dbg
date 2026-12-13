@@ -42,6 +42,8 @@ type TargetRow struct {
 	LossPct *float64 `json:"loss_pct"` // nil: no round in the last 2 minutes
 	RttMs   *float64 `json:"rtt_ms"`
 	TS      int64    `json:"ts,omitempty"`
+	// DownSince is the start of the target's open outage (ping, ADR 007).
+	DownSince int64 `json:"down_since,omitempty"`
 }
 
 // Suggestion is a target the page offers: from the default route, the
@@ -72,12 +74,14 @@ func (s *Server) networkAnswer(ctx context.Context) networkAnswer {
 	ans := networkAnswer{Layers: core.Layers, Targets: []TargetRow{}, Suggestions: []Suggestion{}}
 	list := d.Targets.List()
 	last := s.lastRounds(ctx)
+	down := s.openOutages(ctx)
 	have := map[string]bool{}
 	for _, t := range list {
 		row := TargetRow{NetTarget: t}
 		if l, ok := last[t.Addr]; ok {
 			row.LossPct, row.RttMs, row.TS = l.loss, l.rtt, l.ts
 		}
+		row.DownSince = down[t.Addr]
 		ans.Targets = append(ans.Targets, row)
 		have[t.Addr] = true
 	}
@@ -128,6 +132,25 @@ func (s *Server) networkAnswer(ctx context.Context) networkAnswer {
 type round struct {
 	loss, rtt *float64
 	ts        int64
+}
+
+// openOutages returns the start of each address's open outage. The table
+// is missing until the ping module first started.
+func (s *Server) openOutages(ctx context.Context) map[string]int64 {
+	out := map[string]int64{}
+	rows, err := s.deps.Store.DB().QueryContext(ctx, `SELECT ip, MIN(ts_start) FROM net_outage WHERE ts_end IS NULL GROUP BY ip`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ip string
+		var ts int64
+		if rows.Scan(&ip, &ts) == nil {
+			out[ip] = ts
+		}
+	}
+	return out
 }
 
 // lastRounds returns each pinged address's newest round of the last 2

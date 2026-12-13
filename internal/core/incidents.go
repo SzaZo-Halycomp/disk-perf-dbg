@@ -107,6 +107,14 @@ func Classify(ev Event, th Thresholds) (Fire, bool) {
 			return f, false
 		}
 		f.Open = true
+	case "net.outage":
+		if str(d["layer"]) == "" { // only targets placed on the path (ADR 007)
+			return f, false
+		}
+		f.Name, f.Title, f.Unit = "net_outage", "ping target not answering", "rounds"
+		f.Value, f.Threshold = num(d["rounds"]), num(d["down_after"])
+		f.Detail = fmt.Sprintf("%s (%s)", str(d["target"]), str(d["layer"]))
+		f.Open = d["open"] == true
 	case "mark.keyword":
 		f.Name, f.Title = "mark", "manual mark"
 		f.Value, f.Message = 1, str(d["note"])

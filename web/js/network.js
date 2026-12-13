@@ -6,7 +6,7 @@
 "use strict";
 
 (function () {
-  const { h, api, toast } = fbmon;
+  const { h, api, toast, fmtTime } = fbmon;
   let state = null;
 
   const LAYER_HELP = {
@@ -22,6 +22,10 @@
   }
 
   function status(t) {
+    if (t.down_since) {
+      return h("span", { class: "state-bad", title: "outage (lost rounds in a row); see Events → Network outages" },
+        "down since " + fmtTime(t.down_since));
+    }
     if (t.loss_pct == null) return h("span", { class: "muted", title: "no ping round in the last 2 minutes (new, or the ping module is off)" }, "no data");
     if (t.loss_pct >= 100) return h("span", { class: "state-bad" }, "not answering");
     const rtt = t.rtt_ms == null ? "" : " · " + (t.rtt_ms < 10 ? t.rtt_ms.toFixed(1) : Math.round(t.rtt_ms)) + " ms";
