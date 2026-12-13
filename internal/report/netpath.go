@@ -2,6 +2,8 @@ package report
 
 import (
 	"fmt"
+	"net"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -13,8 +15,8 @@ import (
 // time are the contrast: the router answering while the provider's hop did
 // not puts the fault on the line, not in the house.
 //
-// This machine's link, DNS and single sites come from net-path (M10 step 4);
-// until then "everything down" names the router or this machine's link.
+// This machine's link, DNS and single sites come from net-path; without
+// its link data "everything down" names the router or this machine's link.
 
 const (
 	episodeSlack    = 15 * time.Second // outages this close belong together (targets notice at different rounds)
@@ -56,6 +58,232 @@ type pathCall struct {
 	summary string
 	hint    string
 	ep      episode
+	ev      []Evidence // for calls not from outages: link, DNS, connect
+}
+
+// span is a stretch of time something was wrong (epoch ms).
+type span struct {
+	from, to int64
+	open     bool // still so at the last sample
+}
+
+func (a span) overlaps(from, to int64) bool {
+	slack := episodeSlack.Milliseconds()
+	return a.from <= to+slack && from <= a.to+slack
+}
+
+func overlapping(sps []span, from, to int64) (span, bool) {
+	for _, sp := range sps {
+		if sp.overlaps(from, to) {
+			return sp, true
+		}
+	}
+	return span{}, false
+}
+
+func hitsAny(eps []episode, sp span) bool {
+	for _, ep := range eps {
+		if sp.overlaps(ep.start, ep.end) {
+			return true
+		}
+	}
+	return false
+}
+
+// runs returns the stretches where bad holds for at least minN samples in a
+// row; a stretch ends at the first good sample.
+func runs(ts []int64, bad []bool, minN int) []span {
+	var out []span
+	n, from := 0, int64(0)
+	for i := range ts {
+		if bad[i] {
+			if n == 0 {
+				from = ts[i]
+			}
+			n++
+			continue
+		}
+		if n >= minN {
+			out = append(out, span{from: from, to: ts[i]})
+		}
+		n = 0
+	}
+	if n >= minN {
+		out = append(out, span{from: from, to: ts[len(ts)-1], open: true})
+	}
+	return out
+}
+
+func spanText(sp span) string {
+	if sp.open {
+		return fmt.Sprintf("from %s, still at %s", fmtClock(sp.from), fmtClock(sp.to))
+	}
+	return fmt.Sprintf("from %s for %s", fmtClock(sp.from), fmtDur(sp.from, sp.to))
+}
+
+// linkDownSpans is when this machine's interface had no carrier (net-path
+// link.up 0).
+func (e *Env) linkDownSpans() []span {
+	var out []span
+	for _, s := range e.S("link.up") {
+		bad := make([]bool, len(s.V))
+		for i, x := range s.V {
+			bad[i] = x < 0.5
+		}
+		out = append(out, runs(s.TS, bad, 1)...)
+	}
+	return out
+}
+
+func linkCall(sp span, ep episode) pathCall {
+	ep.start, ep.end = min(ep.start, sp.from), max(ep.end, sp.to)
+	return pathCall{conf: 0.9, ep: ep,
+		summary: "This machine's own network link was down " + spanText(sp) + ": the cable, the switch port or the Wi-Fi, not the internet.",
+		hint:    "Check this machine's network cable and the switch or router port it plugs into (net-path link.up, Events → Network path changes).",
+		ev: []Evidence{{Module: "net-path", Metric: "link.up", Hit: true, TS: sp.from,
+			Text: "link of this machine down " + spanText(sp)}}}
+}
+
+// sample is one net-path round's DNS and connect results.
+type sample struct {
+	dnsFail, dnsAll     map[string]int // per name: failed servers, asked servers
+	gwFail, gwAll       int            // through the router
+	otherOK             int            // answers through the other servers
+	ipConnFail, ipConns int            // connects to addresses (no DNS needed)
+	connFail            map[string]bool
+}
+
+func (e *Env) samples() ([]int64, map[int64]*sample) {
+	by := map[int64]*sample{}
+	get := func(ts int64) *sample {
+		s := by[ts]
+		if s == nil {
+			s = &sample{dnsFail: map[string]int{}, dnsAll: map[string]int{}, connFail: map[string]bool{}}
+			by[ts] = s
+		}
+		return s
+	}
+	for _, sr := range e.S("dns.fail") {
+		name, gw := sr.Label("name"), sr.Label("server") == "gateway"
+		for i, ts := range sr.TS {
+			s, fail := get(ts), sr.V[i] > 0.5
+			s.dnsAll[name]++
+			if fail {
+				s.dnsFail[name]++
+			}
+			switch {
+			case gw:
+				s.gwAll++
+				if fail {
+					s.gwFail++
+				}
+			case !fail:
+				s.otherOK++
+			}
+		}
+	}
+	for _, sr := range e.S("connect.fail") {
+		target := sr.Label("target")
+		host, _, _ := strings.Cut(target, ":")
+		isIP := net.ParseIP(host) != nil
+		for i, ts := range sr.TS {
+			s, fail := get(ts), sr.V[i] > 0.5
+			s.connFail[target] = fail
+			if isIP {
+				s.ipConns++
+				if fail {
+					s.ipConnFail++
+				}
+			}
+		}
+	}
+	tss := make([]int64, 0, len(by))
+	for ts := range by {
+		tss = append(tss, ts)
+	}
+	slices.Sort(tss)
+	return tss, by
+}
+
+// dnsCalls: names failing through every server while addresses could be
+// reached (DNS, 75 %), or only through the router (70 %), 2+ rounds in a row
+// and not during an outage or link loss (busy).
+func (e *Env) dnsCalls(busy []span) ([]pathCall, []span) {
+	tss, by := e.samples()
+	allBad, gwBad := make([]bool, len(tss)), make([]bool, len(tss))
+	for i, ts := range tss {
+		s := by[ts]
+		for name, n := range s.dnsAll {
+			if n > 0 && s.dnsFail[name] == n && (s.ipConns == 0 || s.ipConnFail < s.ipConns) {
+				allBad[i] = true
+			}
+		}
+		gwBad[i] = !allBad[i] && s.gwAll > 0 && s.gwFail == s.gwAll && s.otherOK > 0
+	}
+	var calls []pathCall
+	var spans []span
+	for _, k := range []struct {
+		bad           []bool
+		conf          float64
+		summary, hint string
+	}{
+		{allBad, 0.75, "DNS failed %s: names did not resolve through any DNS server, while addresses on the internet could be reached. Websites \"do not work\" although the line is up.",
+			"Restart the router; if it repeats, set a public DNS server (1.1.1.1, 8.8.8.8) in the router's DHCP settings and tell the provider."},
+		{gwBad, 0.7, "The router's DNS failed %s: names did not resolve through the router, but did through the public DNS server.",
+			"Restart the router, or set a public DNS server (1.1.1.1, 8.8.8.8) in its DHCP settings so the devices stop using the router's."},
+	} {
+		for _, sp := range runs(tss, k.bad, 2) {
+			if _, ok := overlapping(busy, sp.from, sp.to); ok {
+				continue
+			}
+			spans = append(spans, sp)
+			calls = append(calls, pathCall{conf: k.conf, ep: episode{start: sp.from, end: sp.to},
+				summary: fmt.Sprintf(k.summary, spanText(sp)), hint: k.hint,
+				ev: []Evidence{{Module: "net-path", Metric: "dns.fail", Hit: true, TS: sp.from,
+					Text: "DNS lookups failing " + spanText(sp)}}})
+		}
+	}
+	return calls, spans
+}
+
+// siteCalls: one connect target failing 2+ rounds in a row while another
+// connected (30 %: one site, not the connection).
+func (e *Env) siteCalls(busy []span) []pathCall {
+	tss, by := e.samples()
+	targets := map[string]bool{}
+	for _, s := range by {
+		for t := range s.connFail {
+			targets[t] = true
+		}
+	}
+	names := make([]string, 0, len(targets))
+	for t := range targets {
+		names = append(names, t)
+	}
+	slices.Sort(names)
+	var calls []pathCall
+	for _, t := range names {
+		bad := make([]bool, len(tss))
+		for i, ts := range tss {
+			s := by[ts]
+			others := false
+			for o, f := range s.connFail {
+				others = others || (o != t && !f)
+			}
+			bad[i] = s.connFail[t] && others
+		}
+		for _, sp := range runs(tss, bad, 2) {
+			if _, ok := overlapping(busy, sp.from, sp.to); ok {
+				continue
+			}
+			calls = append(calls, pathCall{conf: 0.3, ep: episode{start: sp.from, end: sp.to},
+				summary: fmt.Sprintf("Only %s could not be reached %s; the other connect targets could.", t, spanText(sp)),
+				hint:    "One site or service, not the connection.",
+				ev: []Evidence{{Module: "net-path", Metric: "connect.fail", Hit: true, TS: sp.from,
+					Text: t + " not reachable " + spanText(sp)}}})
+		}
+	}
+	return calls
 }
 
 func ruleNetPath(e *Env) Verdict {
@@ -80,15 +308,6 @@ func ruleNetPath(e *Env) Verdict {
 			known[o.ip] = pathTarget{ip: o.ip, target: o.target, layer: o.layer}
 		}
 	}
-	if len(known) == 0 {
-		v.Summary = "No ping target is placed on the path (Network page: give targets a layer)."
-		return v
-	}
-	if len(outs) == 0 {
-		v.Summary = fmt.Sprintf("All %d targets on the path answered.", len(known))
-		return v
-	}
-
 	var eps []episode
 	for _, o := range outs {
 		if n := len(eps); n > 0 && o.start <= eps[n-1].end+episodeSlack.Milliseconds() {
@@ -98,11 +317,43 @@ func ruleNetPath(e *Env) Verdict {
 		}
 		eps = append(eps, episode{start: o.start, end: o.end, outs: []pathOutage{o}})
 	}
+
+	// This machine's link first: with it down, every target is down.
+	links := e.linkDownSpans()
 	var calls []pathCall
 	for _, ep := range eps {
+		if sp, ok := overlapping(links, ep.start, ep.end); ok {
+			calls = append(calls, linkCall(sp, ep))
+			continue
+		}
 		if c, ok := judgePath(ep, known); ok {
 			calls = append(calls, c)
 		}
+	}
+	busy := make([]span, 0, len(eps)+len(links))
+	for _, ep := range eps {
+		busy = append(busy, span{from: ep.start, to: ep.end})
+	}
+	for _, sp := range links {
+		if !hitsAny(eps, sp) {
+			calls = append(calls, linkCall(sp, episode{start: sp.from, end: sp.to}))
+		}
+		busy = append(busy, sp)
+	}
+	dns, dnsSpans := e.dnsCalls(busy)
+	calls = append(calls, dns...)
+	calls = append(calls, e.siteCalls(append(busy, dnsSpans...))...)
+
+	if len(calls) == 0 {
+		switch {
+		case len(known) == 0 && !e.Avail["net-path"]:
+			v.Summary = "No ping target is placed on the path (Network page: give targets a layer)."
+		case len(known) == 0:
+			v.Summary = "This machine's link, DNS and the connect targets worked."
+		default:
+			v.Summary = fmt.Sprintf("All %d targets on the path answered.", len(known))
+		}
+		return v
 	}
 	sort.SliceStable(calls, func(i, j int) bool {
 		if calls[i].conf != calls[j].conf {
@@ -112,6 +363,7 @@ func ruleNetPath(e *Env) Verdict {
 	})
 	top := calls[0]
 
+	v.Evidence = append(v.Evidence, top.ev...)
 	for _, o := range outs {
 		if len(v.Evidence) >= maxPathEvidence {
 			break
@@ -125,15 +377,22 @@ func ruleNetPath(e *Env) Verdict {
 			Text: fmt.Sprintf("%s (%s, %s) not answering from %s %s (%s, %d rounds lost)",
 				pathName(o.target, o.ip), o.ip, o.layer, fmtClock(o.start), until, fmtDur(o.start, o.end), o.rounds)})
 	}
-	for _, t := range sortedTargets(known) {
-		if !top.ep.down(t.ip) && len(v.Evidence) < maxPathEvidence+5 {
-			v.Evidence = append(v.Evidence, Evidence{Module: "ping", Metric: "ping.loss_pct", TS: top.ep.start,
-				Text: fmt.Sprintf("%s (%s, %s) answered meanwhile", pathName(t.target, t.ip), t.ip, t.layer)})
+	if len(top.ep.outs) > 0 {
+		for _, t := range sortedTargets(known) {
+			if !top.ep.down(t.ip) && len(v.Evidence) < maxPathEvidence+5 {
+				v.Evidence = append(v.Evidence, Evidence{Module: "ping", Metric: "ping.loss_pct", TS: top.ep.start,
+					Text: fmt.Sprintf("%s (%s, %s) answered meanwhile", pathName(t.target, t.ip), t.ip, t.layer)})
+			}
+		}
+	}
+	for _, c := range calls[1:] {
+		if len(c.ep.outs) == 0 && len(v.Evidence) < maxPathEvidence+10 {
+			v.Evidence = append(v.Evidence, c.ev...)
 		}
 	}
 	summary := top.summary
-	if n := len(eps) - 1; n > 0 {
-		summary += fmt.Sprintf(" %d other outage period(s) in the range; see the evidence.", n)
+	if n := len(calls) - 1; n > 0 {
+		summary += fmt.Sprintf(" %d other network problem(s) in the range; see the evidence.", n)
 	}
 	v.fire(top.conf, summary)
 	v.Hint = top.hint

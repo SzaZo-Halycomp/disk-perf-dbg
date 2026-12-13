@@ -292,7 +292,7 @@ var Rules = []Rule{
 	{ID: "R11", Title: "Config risk", Kind: KindFinding, Modules: []string{"fb-header", "smart"}, Eval: ruleConfig},
 	{ID: "R12", Title: "Pool health", Kind: KindFinding, Modules: []string{"zfs"}, Eval: rulePoolHealth},
 	{ID: "R13", Title: "Link saturated", Kind: KindFinding, Modules: []string{"host"}, Eval: ruleLink},
-	{ID: "R14", Title: "Network path", Kind: KindCause, Modules: []string{"ping"}, Eval: ruleNetPath},
+	{ID: "R14", Title: "Network path", Kind: KindCause, Modules: []string{"ping", "net-path"}, Eval: ruleNetPath},
 }
 
 // Thresholds of the rules that SPEC §7.3 names.

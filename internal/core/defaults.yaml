@@ -38,6 +38,7 @@ modules:
   net-latency:   { enabled: true,  interface: auto, ports: [3050, 8100], stall_ms: 1000, client_gap_ms: 5000 }
   tcp-stats:     { enabled: true,  light: 30s, detailed: 5s, ports: [3050, 8100], rtt_ms: 50 }
   ping:          { enabled: true,  light: 30s, detailed: 5s, targets: [], auto_clients: true, count: 3, max_targets: 64, discover: false, down_after: 3, up_after: 2 }
+  net-path:      { enabled: false, light: 10s, detailed: 5s, trace_every: 10m, connect: ["1.1.1.1:443", "www.google.com:443"], dns: { names: [example.com, cloudflare.com], servers: [gateway, 1.1.1.1] } }
   fb-header:     { enabled: true,  light: 30s, detailed: 5s }
   fb-mon:        { enabled: true,  light: 30s, detailed: 5s, sql_max_len: 2000 }
   fb-probe:      { enabled: true,  light: 30s, detailed: 5s, db_path: /Optopol/fbmon_probe.fdb }

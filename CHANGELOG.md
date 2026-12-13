@@ -23,6 +23,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (with "restart or power loss likely" when everything came back within 30 s–5 min), the
   line to the provider, the provider's network, or a device on the local network with the
   devices behind it. A target that only stops answering pings is not blamed.
+- Network watch, step 4 (ADR 007): new module **net-path** (off by default): this
+  machine's link (carrier, speed, addresses, default gateway), DNS lookups through the
+  router and a public resolver, TCP connects to a few sites, and a traceroute every 10
+  minutes and after each outage. Changes are listed in Events → "Network path changes".
+  R14 now also names this machine's link, DNS (everywhere, or only the router's) and a
+  single site that cannot be reached.
 - fbmon M2 modules: `host` (CPU user/system/iowait/steal, load, memory/swap, PSI
   avg10 and share of the interval from the totals), `disks` (iostat -x values per
   device including flushes f/s and f_await, device model/rotational/size as events),
