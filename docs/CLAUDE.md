@@ -115,6 +115,17 @@ resource check (light profile < 50 MB RAM, < 2 % CPU), README with deployment
 steps for TrueNAS SCALE.
 ✔ 24 h soak test without memory growth.
 
+**M10 – Network watch** (ADR 007, SPEC §5.6)
+In order, one PR each: (1) ping targets with name/layer/via, Network page, first-start
+discovery (gateway, traceroute ISP hop, public defaults), neighbour suggestions,
+`count: 1` for 1 s rounds; (2) `net_outage` events and incident trigger; (3) rule R14;
+(4) net-path DNS and connect checks, link state; (5) `make image PLATFORM=linux/arm64`;
+`deploy/examples/network-watch.yml` + `network-watch.fbmon.yaml`.
+✔ Test network scenarios (SPEC §12): routerdown, ispdown, dnsdown, lanbox each give
+R14 naming that part; unplugging this machine's cable gives "this machine's link".
+✔ No address-range or port probing (SPEC §10 rule 8); no MAC address in a report ZIP.
+✔ On a Raspberry Pi 4/5: runs, light profile within the resource target.
+
 **Later (not now):** windows-agent (`/api/agent/v1`), mysql modules,
 notifications, `/metrics` endpoint, server-side PDF.
 

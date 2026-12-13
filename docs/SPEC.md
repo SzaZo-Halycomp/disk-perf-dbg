@@ -19,12 +19,18 @@ The root cause (commit waiting 28 s on SMR-disk fsync) was found by manually
 correlating: network request/response gap + no running statement + no lock wait +
 disk flush latency 150–250 ms. fbmon automates exactly this correlation.
 
+Second use, **network watch** (ADR 007, §5.6): in a home or small office network,
+find where it breaks (this machine's cable, a Wi-Fi access point or switch, the
+router, the ISP line, upstream, DNS) when the people there can only say "no internet".
+
 ### Non-goals (for now)
 
 - No login / multi-user (LAN debug tool).
 - No notifications (designed so they can be added later).
 - No packet payload storage — timing and sizes only.
 - No modification of the monitored application database (read-only, see §10).
+- No network scanning and no changes to network devices (network watch only pings,
+  traces, resolves and connects; §10 rule 8).
 
 ## 2. Key decisions
 
@@ -127,6 +133,7 @@ An incident opens when any trigger fires:
 | fsync-probe: single fsync | > 500 ms |
 | fb-mon: statement running | > 10 s |
 | fb-mon/fb-locks: lock pending | > 0 for 2 consecutive samples |
+| ping: outage of a target that has a layer (§5.6) | 3 lost rounds in a row |
 | manual mark containing "hang" (configurable keyword) | — |
 
 On open: switch to `detailed` for `burst_minutes` (default 10), take an **immediate
@@ -351,9 +358,34 @@ CAP_SYS_ADMIN, CAP_NET_ADMIN. If unavailable: fallback to `/proc/<pid>/net/tcp`
 module's latest list, so a PC that disconnected is not pinged into 100 % loss; a
 module's list expires after 10 min without updates; loopback skipped; at most
 `max_targets`, default 64), `count` echoes
-(default 3, 200 ms apart) per target every interval: RTT avg/max, loss per target.
+(default 3, 200 ms apart; 1 allowed, so a round fits a 1 s interval) per target every
+interval: RTT avg/max, loss per target.
 `github.com/prometheus-community/pro-bing`. Prereq: CAP_NET_RAW (raw ICMP), or the
 kernel's unprivileged ICMP sockets (`net.ipv4.ping_group_range`).
+A target is an address string or `{addr, name, layer, via}` (ADR 007, §5.6); metrics
+carry `ip` and, when set, `target` (the name) and `layer`. Events `net_outage` (ts_start,
+ts_end, target, layer, lost): down after 3 lost rounds in a row, up after 2 answered
+rounds; only for configured targets, not auto-discovered clients.
+
+**net-path** (ADR 007; off by default, on in the network watch config) — what ping
+cannot see, every interval (default light 10 s, detailed 5 s):
+
+- **link** of this machine: carrier, operstate and speed of the interface with the
+  default route (`/host/sys/class/net`), its addresses and the default route
+  (`/host/proc/net/route`); a change is a `net_path_change` event. Metrics
+  `link.up` (0/1).
+- **path**: the default gateway, and a traceroute (TTL-limited ICMP echo, at most 8
+  hops, 1 probe per hop) every `trace_every` (default 10 min) and after each outage
+  ends; the first public hops are the ISP. A changed ISP hop list is a
+  `net_path_change` event. Needs CAP_NET_RAW.
+- **dns**: resolve each of `dns.names` (default `example.com`, `cloudflare.com`)
+  through each of `dns.servers` (default `gateway` = the router, and `1.1.1.1`) with a
+  2 s timeout. Metrics `dns.ms`, `dns.fail` (labels name, server).
+- **connect**: TCP connect to each of `connect` (default `1.1.1.1:443`,
+  `www.google.com:443`), closed at once without sending data, 3 s timeout. Metrics
+  `connect.ms`, `connect.fail` (label target).
+- **neighbours**: the host's neighbour table (`/host/proc/net/arp`) as suggestions for
+  the Network page (address, MAC, vendor prefix when known); read, never probed.
 
 ### 5.4 Firebird group
 
@@ -448,6 +480,40 @@ docker.sock.
 - **notifications**: ntfy / Telegram / email on incident open/close (subscribe to
   the event bus).
 - **/metrics**: Prometheus exposition of current values (for Grafana).
+- **Wi-Fi signal** for network watch on a Wi-Fi-connected machine: RSSI, bitrate,
+  retries per interface (`/proc/net/wireless`, nl80211).
+
+### 5.6 Network watch (ADR 007)
+
+A second use of fbmon: one container on an always-on, wired Linux machine (PC or
+Raspberry Pi) inside the network to watch, with `deploy/examples/network-watch.yml`
+(§11.7). Its config enables `host`, `ping` and `net-path` only, pings every 2 s
+(light) / 1 s (detailed) with `count: 1`, and keeps raw data 7 days.
+
+**Layers.** Each target sits on the path out of the network:
+
+| Layer | What | Found by |
+|---|---|---|
+| `lan` | device in the network: access point, switch, TV, printer, NAS | suggested from the neighbour table; ticked on the Network page |
+| `router` | the default gateway | default route |
+| `isp` | the first public hops after the router | traceroute |
+| `internet` | public addresses, e.g. `1.1.1.1`, `8.8.8.8` | defaults |
+
+`via` names the target a `lan` device hangs behind (TV via access point), so one
+dead access point is not reported as many dead devices.
+
+**First start.** With no targets saved, fbmon saves the gateway (`router`), the first
+public traceroute hop (`isp`) and `1.1.1.1`, `8.8.8.8` (`internet`), like the disks
+watch list (ADR 005). Neighbour-table devices are suggestions only: phones and
+laptops sleep and drop pings, so pick always-on devices.
+
+**Network page.** Like the Disks page: target, name, layer, via, watched, current
+state (up / down since …), last RTT; add by address or host name; suggestions from
+discovery. Saved in `fbmon.yaml` (`modules.ping.targets`).
+
+**Storage.** A raw point costs about 47 bytes (measured, k3s-1): 10 targets at 1 s
+with RTT and loss ≈ 80 MB a day. Outage events and 1-minute rollups are small and kept
+for a year; on an SD card set `raw_retention_days: 3`.
 
 ## 6. Data model (SQLite)
 
@@ -550,6 +616,7 @@ links to the time window.
 | R11 | **Config risk** | forced writes off, SMR disks under DB dataset, high load cycles |
 | R12 | **Pool health** | pool device not ONLINE, read/write/checksum errors, slow I/Os (zpool status) |
 | R13 | **Link saturated** | a physical network interface at ≥ 90 % of its link speed |
+| R14 | **Network path** (ADR 007) | the first failing part of the path, from outages and checks: this machine's link down; a `lan` device and everything `via` it down; router down (all layers behind it down too; "restart or power loss likely" when all vanished together for 30 s–5 min); ISP line (router up, `isp` down); upstream (`isp` up, `internet` down); DNS (pings up, names fail through every server, or only through the router); one site (connect fails, the rest is up) |
 
 Rules whose modules are disabled report "not evaluated (module X not available)".
 
@@ -717,6 +784,8 @@ modules:
   net-latency:   { enabled: true,  interface: auto, ports: [3050, 8100], stall_ms: 1000, client_gap_ms: 5000 }
   tcp-stats:     { enabled: true,  light: 30s, detailed: 5s, ports: [3050, 8100], rtt_ms: 50 }
   ping:          { enabled: true,  light: 30s, detailed: 5s, targets: [], auto_clients: true, count: 3, max_targets: 64 }
+  # targets: "10.0.0.5" or { addr: 192.168.1.1, name: router, layer: router, via: "" } (ADR 007)
+  net-path:      { enabled: false, light: 10s, detailed: 5s, trace_every: 10m, connect: ["1.1.1.1:443", "www.google.com:443"], dns: { names: [example.com, cloudflare.com], servers: [gateway, 1.1.1.1] } }
   fb-header:     { enabled: true,  light: 30s, detailed: 5s }
   fb-mon:        { enabled: true,  light: 30s, detailed: 5s, sql_max_len: 2000 }
   fb-probe:      { enabled: true,  light: 30s, detailed: 5s, db_path: /Optopol/fbmon_probe.fdb }
@@ -749,6 +818,7 @@ Single-page app, dark/light theme, English. Top bar: current profile
 | **Incident detail** | Everything ±2 min around one incident: triggers, every module's event rows (MON$ snapshots, lock dump, stalls, trace, …) and every metric chart with the incident shaded. The rule engine's verdict with its evidence, and a "Generate report" button. |
 | **Runs** | List, start/stop, rename, notes, keep flag, compare two runs (side-by-side percentiles). |
 | **Reports** | Generate for run/incident/range (optional name, anonymize clients); list with the top verdict; open HTML; download ZIP; delete. |
+| **Network** | Network watch targets (ADR 007): name, layer, via, watched, up/down since, last RTT; suggestions from the gateway, traceroute and neighbour table. Saved to YAML. |
 | **Modules** | Each module: enabled toggle, available/unavailable + reason, last collect time, last error, intervals. Changes saved to YAML and applied live. |
 | **Settings** | Thresholds, retention, Firebird connection test button, Docker test button. |
 | **/mark** | Minimal page for bookmarks on client PCs. |
@@ -767,6 +837,11 @@ Single-page app, dark/light theme, English. Top bar: current profile
 6. Every module must degrade gracefully (unavailable ≠ crash).
 7. Collection must not hurt the system: per-module time budget; skip a cycle if
    the previous one is still running; log a warning.
+8. Network watch (ADR 007) sends only: ICMP echo to the configured targets, one
+   TTL-limited traceroute every `trace_every` and after an outage, DNS queries for the
+   configured names, and TCP connects closed without data. **No scanning** of address
+   ranges or ports; devices are suggested from the host's existing neighbour table.
+   MAC addresses never leave the machine (not in report ZIPs).
 
 ## 11. Deployment — docker-compose examples
 
@@ -777,8 +852,8 @@ which modules work with the permissions it grants.
 
 | Permission / mount | Needed by | Without it |
 |---|---|---|
-| `network_mode: host` | net-latency, ping, reaching Firebird on `127.0.0.1:3050` | no sniffer/ping; Firebird must be reached by IP or a shared Docker network |
-| `cap NET_RAW` | net-latency (AF_PACKET), ping (ICMP) | net-latency unavailable; ping only if the kernel allows unprivileged ICMP |
+| `network_mode: host` | net-latency, ping, net-path, reaching Firebird on `127.0.0.1:3050` | no sniffer/ping; Firebird must be reached by IP or a shared Docker network |
+| `cap NET_RAW` | net-latency (AF_PACKET), ping (ICMP), net-path traceroute | net-latency unavailable; ping only if the kernel allows unprivileged ICMP; no traceroute (no `isp` hops) |
 | `pid: host` + `cap SYS_ADMIN, NET_ADMIN` | tcp-stats (enter Firebird container netns), net-latency `interface: auto` (find the container's veth) | tcp-stats falls back to `/host/proc/<pid>/net/tcp` (no RTT/retransmits); net-latency captures on the bridge (no container-to-container traffic) |
 | `/proc:/host/proc:ro` | host, disks, zfs, tcp-stats fallback | those modules unavailable |
 | `/sys:/host/sys:ro` | disks (device info), cgroup | no device names/models, no cgroup |
@@ -1003,6 +1078,42 @@ docker load < /mnt/<pool>/fbmon/fbmon.tar.gz
 
 (Alternative: push to a private registry or GHCR and reference it in `image:`.)
 
+For a Raspberry Pi (64-bit OS): `make image PLATFORM=linux/arm64` (ADR 007), then
+`docker save` / `docker load` as above.
+
+### 11.7 Network watch — home or office network (ADR 007)
+
+On an always-on, wired Linux machine (PC, NAS or Raspberry Pi) in the network.
+
+```yaml
+# deploy/examples/network-watch.yml
+services:
+  fbmon:
+    image: fbmon:latest
+    container_name: fbmon
+    network_mode: host
+    cap_add: [NET_RAW]
+    environment:
+      TZ: Europe/Budapest
+    volumes:
+      - ./config:/config
+      - ./data:/data
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+    restart: unless-stopped
+```
+
+```yaml
+# network-watch.fbmon.yaml excerpt
+storage:
+  raw_retention_days: 7          # 3 on an SD card
+modules:
+  host:      { enabled: true }
+  ping:      { enabled: true, light: 2s, detailed: 1s, count: 1, auto_clients: false }
+  net-path:  { enabled: true }
+  # every other module: enabled: false
+```
+
 ## 12. Testing environment (dev)
 
 `docker-compose.dev.yml`:
@@ -1021,6 +1132,10 @@ docker load < /mnt/<pool>/fbmon/fbmon.tar.gz
   - ZFS stall: a throwaway pool on a loop device behind a 400 ms `dm-delay` on
     writes, a hang mark and a 32 MiB fsync write → R8 (`make scenario S=zfsstall`);
   - background job: start a scrub on TrueNAS and mark a hang → R9 (on TrueNAS only).
+  - network watch (ADR 007): a test network of containers, fbmon → "router" (an
+    alpine container forwarding and serving DNS) → "isp" → "internet" stand-in;
+    `make scenario S=routerdown|ispdown|dnsdown|lanbox` pauses or breaks one of them
+    → R14 names that part.
 - Each rule needs one automated test using recorded fixture data and one manual
   scenario above.
 
@@ -1037,3 +1152,7 @@ docker load < /mnt/<pool>/fbmon/fbmon.tar.gz
   host's `/dev` read-only and a `b *:* r` device rule (`-d sat`; smartctl cannot guess
   the type outside `/dev`), checked on Debian 13; to see on TrueNAS.
 - TrueNAS API: websocket JSON-RPC method names on the installed version.
+- Network watch (ADR 007): traceroute from the container with only CAP_NET_RAW
+  (raw ICMP socket for TTL-exceeded replies); home routers that rate-limit or drop
+  TTL-exceeded or echo replies (the `isp` hop may stay unknown); arm64 image on a
+  Raspberry Pi 4/5.
