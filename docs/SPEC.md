@@ -180,8 +180,11 @@ module table (§6.2).
 ### 5.1 Host group
 
 **host** — CPU (user/system/iowait/steal), load, memory/swap, **PSI**
-(`/proc/pressure/{cpu,io,memory}` some/full avg10 and total-delta).
-Source: `/host/proc`. Prereq: `/host/proc` mounted. Metrics only.
+(`/proc/pressure/{cpu,io,memory}` some/full avg10 and total-delta), and the
+throughput of the physical network interfaces and bonds (`/host/proc/1/net/dev`,
+link speed from `/host/sys/class/net/<if>/speed`): `nic.rx_mbit_s`, `nic.tx_mbit_s`,
+`nic.util_pct` (busier direction / link speed), `nic.drops_s`, label `iface`.
+Source: `/host/proc`, `/host/sys`. Prereq: `/host/proc` mounted. Metrics only.
 
 **disks** — per block device (sd*, nvme*, zd*; filter configurable): r/s, w/s,
 rkB/s, wkB/s, r_await, w_await, **f/s, f_await** (flush), aqu-sz, %util — computed
@@ -192,6 +195,12 @@ model/rotational/size from `/host/sys/block`. Prereq: `/host/proc`, `/host/sys`.
 memory current, `io.pressure`, `cpu.pressure`, `memory.pressure`, io.stat.
 Source: `/host/sys/fs/cgroup` (cgroup v2). Prereq: cgroup v2 + docker.sock
 (to map container names). Metrics.
+As built (M8): all running containers (at most 50), or `modules.cgroup.containers`;
+the cgroup is `system.slice/docker-<id>.scope` (systemd driver), `docker/<id>`
+(cgroupfs) or the path in `/proc/<pid>/cgroup`. Metrics `cg.cpu_pct` (100 % = one
+CPU), `cg.throttled_pct`, `cg.mem_mb`, `cg.mem_limit_pct` (with a limit),
+`cg.oom_kills`, `cg.psi_some_pct`/`cg.psi_full_pct{resource}` (share of the
+interval, from the totals), `cg.io_{r,w}_s`, `cg.io_{r,w}kb_s`.
 
 ### 5.2 Storage group
 
@@ -200,17 +209,59 @@ Source: `/host/sys/fs/cgroup` (cgroup v2). Prereq: cgroup v2 + docker.sock
 wtime, stime, ndirty), pool read/write latency (via `zpool iostat -lpy` if the binary
 is available, otherwise kstat only). Prereq: `/host/proc/spl/kstat/zfs`. Metrics +
 events (txg with sync time > 2 s).
+As built (M8): every committed txg goes to `zfs_txg` (the kstat keeps only the last
+100, so each poll records the new ones). A txg's time is when its sync finished:
+`birth` + open + quiesce + wait + sync, converted with `CLOCK_MONOTONIC_RAW` (the
+clock of `birth`; `/proc/uptime` drifts from it by seconds after weeks). Metrics
+`zfs.arc_size_mb`, `zfs.arc_target_mb`, `zfs.arc_hit_pct`, and per pool
+`zfs.txg_sync_max_ms`, `zfs.txg_dirty_max_mb`, `zfs.txg_per_min`; pool state changes
+go to `config_change`. Syncs over `slow_txg_ms` (2000) are logged. The write
+throttle from the `dmu_tx` kstat: `zfs.tx_delayed_s` (writes slowed down) and
+`zfs.tx_over_max_s` (writes stopped at `zfs_dirty_data_max`).
+Pool health (ADR 004): with the `zpool` binary (in the image) and `/dev/zfs`,
+`zpool status -j` runs each minute: `zfs.pool_errors` and `zfs.pool_slow_ios` per
+pool, a `zfs_vdev` row (state, read/write/checksum errors, slow I/Os) whenever a
+device changes, and the last scrub/resilver and the pool's status line in
+`config_change` (`zfs pool <pool> scan|status`). Without them it is skipped.
+Pool latency from `zpool iostat` is not built.
 
 **smart** — hourly `smartctl -j -A -i` per disk: model, SMR flag (from model family /
 zoned device), temperature, Power_On_Hours, **Load_Cycle_Count delta per hour**,
 reallocated/pending sectors, CRC errors, APM level (`hdparm -B` if available).
-Prereq: smartctl + device access (privileged or `/dev/sd*` + SYS_RAWIO).
+Prereq: smartctl + device access (the host's `/dev` read-only at `/host/dev`, a
+`b *:* r` device cgroup rule and SYS_RAWIO; or privileged).
 Events: snapshot rows + alerts (new reallocated, load cycles > 20/h).
+As built (M8, ADR 005): `smartctl -j -d sat|scsi|nvme -i -A -g apm -n standby` per
+watched disk (`disks.watch`), on its current node under `/host/dev`. A disk in standby
+is not woken (state `standby`). The load-cycle rate is kept per disk ID. SMR: a zoned device, "SMR" in smartctl's drive database family,
+or a known drive-managed SMR model (WD EFAX/EZAZ/SPZX/NPZZ, Seagate DM004–DM008,
+Archive, 2.5" LM, Toshiba P300 4/6 TB, DT02, MQ04, L200). APM from smartctl (no
+hdparm). The load-cycle rate needs 15 min between readings and survives restarts.
+The disk's stable ID (it holds the serial) is stored locally but never exported in a
+report ZIP; default disk names show the serial's last 4 characters.
+
+**Disks by ID (ADR 005).** Disks are watched by a stable ID, the preferred
+`/dev/disk/by-id` name (`ata-<model>_<serial>`, `nvme-…`, then `scsi-`, `wwn-`,
+`usb-`), never by sdX. `disks.watch` in `fbmon.yaml` lists `{id, name}`; the first
+start saves every disk found, later disks wait on the **Disks** page until ticked
+(`GET/PUT /api/disks`). The disks and smart modules read only watched disks, label
+their metrics `disk=<name>`, and follow a disk when its sdX changes; zvols and other
+devices keep `dev=`. A watched disk that is gone is "missing" (no error, the container
+still starts: no per-disk `devices:` entries). ZFS device rows carry the disk name
+(from zpool's `devid`). `disk_info` records each disk's ID, name and current sdX.
 
 **truenas-jobs** — running/finished jobs: scrub, resilver, snapshot, replication,
 cloud sync, app updates. Source: TrueNAS API (API key in env; websocket JSON-RPC
 `core.get_jobs`, `pool.query` scan status). Prereq: API key configured.
 Events: job start/end/name/state. Used by rule R9.
+As built (M8): JSON-RPC 2.0 at `/api/current` (TrueNAS 25.04+), else the older
+protocol at `/websocket` (24.x); one short session per poll, `auth.login_with_api_key`.
+The newest 200 jobs and each pool's scan (scrub/resilver, as `pool.scan.<kind>`) are
+upserted into `truenas_job` by job id. `heavy` marks jobs that load the pools
+(scrub, resilver, snapshots, replication, cloud sync, rsync, app and system
+updates). URL from `url` or the variable named by `url_env` (default `TRUENAS_URL`);
+TLS is verified unless the URL is localhost or `tls_verify: false`. Metrics
+`truenas.heavy_jobs_running`, `truenas.scan_running{pool,scan}`.
 
 **fsync-probe** — every interval: N × (pwrite 8 KiB + fdatasync) to
 `<probe_dir>/.fbmon-fsync` on the **same dataset as the database**; records
@@ -454,9 +505,9 @@ CREATE TABLE report (id INTEGER PRIMARY KEY, created_at INTEGER,
 - `net_stall(ts, client_ip, client_port, server_port, kind /*server|client*/, duration_ms, bytes_before, bytes_after)`
 - `net_hist_1m(ts, client_ip, server_port, b0..b9, count, sum_ms, max_ms, retrans)`
 - `tcp_conn(ts, client_ip, client_port, server_port, rtt_ms, rttvar_ms, retrans, unacked, sendq, recvq, state)`
-- `zfs_txg(ts, pool, txg, ndirty, otime_ms, qtime_ms, wtime_ms, stime_ms)`
-- `smart_snapshot(ts, dev, model, smr, temp, poh, load_cycles, realloc, pending, crc, apm)`
-- `truenas_job(ts_start, ts_end, job_id, method, description, state)`
+- `zfs_txg(ts, pool, txg, ndirty, nwritten, otime_ms, qtime_ms, wtime_ms, stime_ms)`
+- `smart_snapshot(ts, dev, state, model, family, smr, smr_reason, rotation, temp, poh, load_cycles, load_cycles_h, realloc, pending, crc, apm, alert, message)`
+- `truenas_job(ts_start, ts_end, job_id, method, description, state, progress, heavy)`
 - `config_change(ts, module, key, old, new)`
 - `fb_probe_slow(ts, step, ms, threshold_ms, error)`: fb-probe steps over
   `probe_commit_ms` / `probe_connect_ms`, and failed probes
@@ -497,6 +548,8 @@ links to the time window.
 | R9 | **Background job overlap** | scrub/resilver/snapshot/replication running during the stall |
 | R10 | **Event channel missing** | client has 3050 connection but no 8100 connection |
 | R11 | **Config risk** | forced writes off, SMR disks under DB dataset, high load cycles |
+| R12 | **Pool health** | pool device not ONLINE, read/write/checksum errors, slow I/Os (zpool status) |
+| R13 | **Link saturated** | a physical network interface at ≥ 90 % of its link speed |
 
 Rules whose modules are disabled report "not evaluated (module X not available)".
 
@@ -554,7 +607,7 @@ Generated into `/data/reports/<timestamp>-<name>/` and downloadable as a ZIP:
   hint. A rule whose modules wrote no data in the range is "not evaluated (module X
   not available)"; with some of them missing it runs on the rest and lists them.
 - **Top verdict:** the most confident fired **cause** (R1–R9) of at least 40 %.
-  R10 and R11 are **findings** (risks to fix that do not explain a hang by
+  R10–R13 are **findings** (risks to fix that do not explain a hang by
   themselves) and never become the top verdict. Otherwise: "No clear cause found".
 - **Rule details** (thresholds in `internal/report/rules.go`):
   - R1 needs a symptom (server response or fb-probe commit over its incident trigger,
@@ -570,7 +623,9 @@ Generated into `/data/reports/<timestamp>-<name>/` and downloadable as a ZIP:
     reads) with a full table scan in the plan is a likely missing index; a slow
     statement that did little work is a victim (25 %), not a cause.
   - R4 judges only windows with an incident or a mark (think time is kept only there):
-    a long client think time while the server answered fast.
+    a long client think time while the server answered fast. Connections whose pauses
+    are all the same length (2+ within 3 % or 250 ms) are pollers (fbmon itself, a
+    monitoring tool, a timer) and are left out.
   - R5 needs sustained signals (2+ samples): ping RTT > 50 ms, ping loss, TCP RTT
     > 50 ms, retransmits. One spike (a container starting) is ignored. Ping loss counts
     only while the client had one TCP connection open across the sample (tcp-stats): a
@@ -578,12 +633,28 @@ Generated into `/data/reports/<timestamp>-<name>/` and downloadable as a ZIP:
     Ping loss alone, with no TCP symptom (slow round trips, retransmits), does not
     count: ICMP may be filtered or rate-limited, and the application did not suffer.
   - R6: PSI cpu some p95 > 50 %, PSI memory full p95 > 5 %, steal p95 > 10 %, swap
-    growth > 100 MiB.
+    growth > 100 MiB; per container (cgroup): throttled p95 > 10 %, memory > 95 % of
+    its limit, an OOM kill.
   - R7: oldest transaction > 1 h; or > 10 min while the gap (Next − OAT) grew by
     1000+; backouts/purges add to it.
-  - R8 and R9 come with the platform modules (M8). R10 compares the clients on the
-    main and event ports of tcp-stats. R11 checks forced writes (SMR disks and load
-    cycles need the smart module, M8).
+  - R8: a txg whose sync overlapped the window took > 5 s and a symptom (server
+    response stall, slow fb-probe or application commit) fell within its sync ± 1 min,
+    or the window is an incident: 85 %; > 5 s otherwise 60 %; 2–5 s 45 %. Without any
+    symptom it does not fire ("nobody waited").
+  - R9: a heavy TrueNAS job (`heavy` in `truenas_job`) overlapped the window and
+    requests waited (a symptom or an incident): 60 % for a scrub or resilver, 50 %
+    otherwise, +15 % with I/O evidence (PSI io full, disk w_await).
+  - R10 compares the clients on the main and event ports of tcp-stats.
+  - R11: forced writes off (70 %); an SMR disk (newest SMART reading) that was
+    written in the range (65 %) or only present (45 %); more than 20 load cycles an
+    hour (50 %). The parts add up in the summary; the confidence is the highest.
+  - R12 (newest `zfs_vdev` row per device up to the end of the range, pools seen in
+    the range): a device not ONLINE 90 %; errors that grew in the range 80 %; older
+    errors or slow I/Os 60 %. The last scrub's result is evidence.
+  - R13: `nic.util_pct` over 90 % in 2+ samples: 50 % + 30 % × the share of busy
+    samples; says whether the link was receiving or sending.
+  - R8 also shows the write throttle (`zfs.tx_over_max_s`, else `zfs.tx_delayed_s`)
+    as evidence.
 - **CSV export with `none`:** `sql` becomes `stmt_kind`, `stmt_object`,
   `stmt_fingerprint`; `plan` and `params` are dropped; quoted values in errors and log
   messages become `'?'` and constraint key values `(?)`. The MON$ snapshot tables and
@@ -629,12 +700,18 @@ docker:
 host:
   proc: /host/proc
   sys: /host/sys
+disks:                 # ADR 005: disks by stable ID; edit on the Disks page
+  dev_dir: /host/dev   # the host's /dev, read-only
+  # watch:             # saved at the first start: every disk found
+  #   - { id: ata-ST8000VX0022-2EJ112_ZA19XXXX, name: "db pool 1" }
 modules:
   host:          { enabled: true,  light: 30s, detailed: 5s }
   disks:         { enabled: true,  light: 30s, detailed: 2s, include: "^(sd|nvme|zd)" }
-  cgroup:        { enabled: true,  light: 60s, detailed: 5s }
-  zfs:           { enabled: true,  light: 30s, detailed: 5s }
-  smart:         { enabled: true,  light: 1h,  detailed: 1h }
+  cgroup:        { enabled: true,  light: 60s, detailed: 5s }   # containers: [names] (default: all running)
+  zfs:           { enabled: true,  light: 30s, detailed: 5s }   # slow_txg_ms: 2000 (log threshold)
+  smart:         { enabled: true,  light: 1h,  detailed: 1h }   # smartctl; which disks: disks.watch (ADR 005)
+  # url or the variable named by url_env (default TRUENAS_URL); tls_verify defaults to
+  # true except for localhost (TrueNAS's own self-signed certificate)
   truenas-jobs:  { enabled: false, light: 60s, detailed: 15s, url: "https://localhost", api_key_env: TRUENAS_API_KEY }
   fsync-probe:   { enabled: true,  light: 30s, detailed: 5s, dir: /probe, count: 5 }
   net-latency:   { enabled: true,  interface: auto, ports: [3050, 8100], stall_ms: 1000, client_gap_ms: 5000 }
@@ -686,6 +763,7 @@ Single-page app, dark/light theme, English. Top bar: current profile
 4. No packet payloads stored or logged.
 5. Docker socket used only for: list/inspect containers, `exec` of
    `fb_lock_print`, `tail`, `cat firebird.conf`. Nothing else.
+   `/dev/zfs` used only by `zpool status` (ADR 004). No other zpool/zfs command.
 6. Every module must degrade gracefully (unavailable ≠ crash).
 7. Collection must not hurt the system: per-module time budget; skip a cycle if
    the previous one is still running; log a warning.
@@ -705,7 +783,8 @@ which modules work with the permissions it grants.
 | `/proc:/host/proc:ro` | host, disks, zfs, tcp-stats fallback | those modules unavailable |
 | `/sys:/host/sys:ro` | disks (device info), cgroup | no device names/models, no cgroup |
 | `docker.sock:ro` | fb-locks, fb-log (exec), firebird.conf watch, cgroup names, tcp-stats PID lookup, net-latency `interface: auto` | those modules unavailable; net-latency needs an explicit interface |
-| `cap SYS_RAWIO` + `devices` (or `privileged`) | smart | smart unavailable |
+| `/dev:/host/dev:ro` + `device_cgroup_rules: ["b *:* r"]` + `cap SYS_RAWIO` (or `privileged`) | smart, disk IDs (ADR 005) | smart unavailable; disks named by sdX (`dev-<sdX>` IDs) |
+| `devices: /dev/zfs` (read-write: libzfs opens it so) | zfs pool health (`zpool status`), rule R12 | no per-device errors or scrub results; txgs, ARC and throttle still work |
 | `/probe` (rw, same dataset as the DB) | fsync-probe | fsync-probe unavailable |
 | `TRUENAS_API_KEY` | truenas-jobs | truenas-jobs unavailable |
 
@@ -722,23 +801,21 @@ services:
     network_mode: host
     pid: host
     cap_add: [NET_RAW, NET_ADMIN, SYS_ADMIN, SYS_RAWIO]
-    devices:                          # for smart; list every disk you want SMART data from
-      - /dev/sda
-      - /dev/sdb
-      - /dev/sdc
-      - /dev/sdd
-      - /dev/nvme0
-      - /dev/nvme1
-    # privileged: true                # simpler alternative to cap_add + devices
+    device_cgroup_rules:              # disks and smart: read any block device (ADR 005), no write
+      - "b *:* r"
+    devices:
+      - /dev/zfs:/dev/zfs               # for zfs pool health: fbmon only runs `zpool status` (ADR 004)
+    # privileged: true                # simpler alternative to cap_add + device rules
     environment:
       TZ: Europe/Budapest
       FB_PASSWORD: masterkey
-      TRUENAS_API_KEY: ""             # optional: Settings → API Keys in TrueNAS
+      TRUENAS_API_KEY: ""             # optional, for truenas-jobs: Settings → API Keys in TrueNAS
     volumes:
       - /mnt/<pool>/fbmon/config:/config
       - /mnt/<pool>/fbmon/data:/data
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+      - /dev:/host/dev:ro             # the disks by ID (/dev/disk/by-id); a disk added or removed needs no change here
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /mnt/.ix-apps/app_mounts/firebird-504/data:/probe   # SAME dataset as the Firebird DB
     restart: unless-stopped
@@ -756,6 +833,7 @@ modules:
   net-latency: { enabled: true, interface: auto, ports: [3050, 8100] }   # or the bridge, e.g. br-2b3c3d4a8a99
   fsync-probe: { enabled: true, dir: /probe }
   fb-probe:    { enabled: true, db_path: /Optopol/fbmon_probe.fdb }
+  truenas-jobs: { enabled: true }   # url https://localhost (host network); key from TRUENAS_API_KEY
 ```
 
 Modules available: all.
@@ -939,7 +1017,10 @@ docker load < /mnt/<pool>/fbmon/fbmon.tar.gz
   - network delay/loss: `tc qdisc add dev <if> root netem delay 500ms loss 2%` → R5;
   - lock wait: loadgen scenario → R2;
   - long transaction: loadgen keeps a snapshot transaction open → R7;
-  - missing index: query on an unindexed column of a large table → R3.
+  - missing index: query on an unindexed column of a large table → R3;
+  - ZFS stall: a throwaway pool on a loop device behind a 400 ms `dm-delay` on
+    writes, a hang mark and a 32 MiB fsync write → R8 (`make scenario S=zfsstall`);
+  - background job: start a scrub on TrueNAS and mark a hang → R9 (on TrueNAS only).
 - Each rule needs one automated test using recorded fixture data and one manual
   scenario above.
 
@@ -950,5 +1031,9 @@ docker load < /mnt/<pool>/fbmon/fbmon.tar.gz
 - AF_PACKET capture in host network mode on TrueNAS (interface naming of the Docker
   bridge; ensure no double counting).
 - `/host/proc/spl/kstat/zfs/*/txgs` availability and format on current TrueNAS.
-- smartctl access from the container without `privileged`.
+  Checked on OpenZFS 2.3 (Debian 13): columns found by name; `birth` is
+  `CLOCK_MONOTONIC_RAW` ns. Still to see on TrueNAS.
+- smartctl access from the container without `privileged`: works with SYS_RAWIO, the
+  host's `/dev` read-only and a `b *:* r` device rule (`-d sat`; smartctl cannot guess
+  the type outside `/dev`), checked on Debian 13; to see on TrueNAS.
 - TrueNAS API: websocket JSON-RPC method names on the installed version.

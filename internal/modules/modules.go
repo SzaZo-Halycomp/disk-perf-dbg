@@ -6,6 +6,7 @@ import (
 	"fbmon/internal/core"
 	"fbmon/internal/docker"
 	"fbmon/internal/firebird"
+	"fbmon/internal/modules/cgroup"
 	"fbmon/internal/modules/demo"
 	"fbmon/internal/modules/disks"
 	"fbmon/internal/modules/fbheader"
@@ -18,7 +19,10 @@ import (
 	"fbmon/internal/modules/host"
 	"fbmon/internal/modules/netlatency"
 	"fbmon/internal/modules/ping"
+	"fbmon/internal/modules/smart"
 	"fbmon/internal/modules/tcpstats"
+	"fbmon/internal/modules/truenasjobs"
+	"fbmon/internal/modules/zfs"
 )
 
 // All returns a fresh instance of every module, set up from cfg. fb is the
@@ -28,7 +32,11 @@ func All(cfg *core.Config, fb *firebird.Client, dk *docker.Client) []core.Module
 	return []core.Module{
 		host.New(cfg),
 		disks.New(cfg),
+		cgroup.New(cfg, dk),
 		fsyncprobe.New(cfg),
+		zfs.New(cfg),
+		smart.New(cfg),
+		truenasjobs.New(cfg),
 		netlatency.New(cfg, dk),
 		tcpstats.New(cfg, dk),
 		ping.New(cfg),

@@ -4,7 +4,7 @@
 "use strict";
 
 (function () {
-  const { h, api, toast, fmtTime } = fbmon;
+  const { h, api, toast, fmtTime, fmtNum } = fbmon;
   const AROUND_MS = 5 * 60e3; // "show on timeline": ± 5 minutes
 
   let state = null;
@@ -21,6 +21,7 @@
     } else if (c.type === "number") {
       def.sorter = "number";
       def.hozAlign = "right";
+      def.formatter = (cell) => (cell.getValue() == null ? "" : fmtNum(cell.getValue()));
       def.headerFilterFunc = (term, value) => String(value ?? "").includes(term);
       def.width = 90;
     } else {
@@ -32,7 +33,8 @@
 
   function displayValue(c, v) {
     if (v === null || v === undefined) return "";
-    return c.type === "time" ? fmtTime(v) : String(v);
+    if (c.type === "time") return fmtTime(v);
+    return c.type === "number" ? fmtNum(v) : String(v);
   }
 
   async function load() {

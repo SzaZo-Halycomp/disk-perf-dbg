@@ -25,8 +25,12 @@ type Config struct {
 	Incidents IncidentsConfig         `yaml:"incidents"`
 	Docker    DockerConfig            `yaml:"docker"`
 	Host      HostConfig              `yaml:"host"`
+	Disks     DisksConfig             `yaml:"disks"`
 	Modules   map[string]ModuleConfig `yaml:"modules"`
 	Firebird  *FirebirdConfig         `yaml:"firebird,omitempty"`
+
+	// Watch is the live disk watch list, from Disks.Watch (ADR 005).
+	Watch *DiskWatch `yaml:"-"`
 }
 
 type ServerConfig struct {
@@ -234,6 +238,7 @@ func ParseConfig(data []byte) (*Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	cfg.Watch = NewDiskWatch(cfg.Disks.Watch)
 	return cfg, nil
 }
 

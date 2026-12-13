@@ -25,6 +25,8 @@ type Deps struct {
 	Incidents *core.Detector
 	// Reports makes and serves reports; nil switches the endpoints off.
 	Reports *ReportDeps
+	// Disks serves the Disks page; nil switches the endpoints off.
+	Disks *DisksDeps
 	// Firebird is the shared client; nil when no firebird section is configured.
 	Firebird *firebird.Client
 	Clock    core.Clock

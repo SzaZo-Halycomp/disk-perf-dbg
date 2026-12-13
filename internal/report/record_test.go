@@ -16,7 +16,7 @@ import (
 // recordTables are the module tables a fixture keeps (not the lock dumps:
 // large, and no rule reads them).
 var recordTables = []string{"net_stall", "net_hist_1m", "tcp_conn", "fb_trace_event", "fb_transaction", "fb_statement",
-	"fb_attachment", "fb_lock_pending", "fb_probe_slow", "fsync_slow", "fb_log", "disk_info"}
+	"fb_attachment", "fb_lock_pending", "fb_probe_slow", "fsync_slow", "fb_log", "disk_info", "zfs_txg", "smart_snapshot"}
 
 // TestRecordFixture writes testdata/report/<name>.json.gz from a copy of a
 // test environment's fbmon.db. It runs only when asked:

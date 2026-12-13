@@ -50,6 +50,16 @@ type Series struct {
 // Label returns one label value.
 func (s Series) Label(k string) string { return s.Labels[k] }
 
+// Disk is the disk a disk.*/smart.* series is about: the watched disk's
+// name (label disk, ADR 005), or the device (label dev: zvols, data from
+// before disks had names).
+func (s Series) Disk() string {
+	if d := s.Labels["disk"]; d != "" {
+		return d
+	}
+	return s.Labels["dev"]
+}
+
 // Max returns the largest value and its time.
 func (s Series) Max() (float64, int64) {
 	m, at := math.Inf(-1), int64(0)

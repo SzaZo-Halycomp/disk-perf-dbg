@@ -20,7 +20,8 @@ var noRawExport = map[string]bool{"fb_lock_dump": true, "fb_attachment": true, "
 
 // Columns never exported, and columns whose text loses its values.
 var (
-	dropColumns     = map[string]bool{"plan": true, "params": true}
+	// disk_id carries a disk's full serial number (ADR 005); the name stays
+	dropColumns     = map[string]bool{"plan": true, "params": true, "disk_id": true}
 	sanitizeColumns = map[string]bool{"error": true, "message": true, "last_error": true, "summary": true,
 		"triggers": true, "last_message": true}
 	timeColumns = map[string]bool{"ts": true, "opened_at": true, "closed_at": true, "started_at": true,
@@ -251,8 +252,12 @@ summaries are (` + "`mon_*_summary.csv`" + `).
 		"fsync_slow.csv":               "single fsync calls of fsync-probe over the threshold.",
 		"fb_lock_pending.csv":          "lock owners waiting for a lock, per fb_lock_print sample.",
 		"fb_log.csv":                   "firebird.log entries (values removed).",
-		"config_change.csv":            "Firebird settings as first seen and every change (forced writes, page size, firebird.conf keys …).",
-		"disk_info.csv":                "block devices: model, rotational, size.",
+		"config_change.csv":            "settings as first seen and every change (forced writes, page size, firebird.conf keys, ZFS pool state …).",
+		"zfs_txg.csv":                  "every ZFS transaction group: pool, txg, dirty and written bytes, open/quiesce/wait/sync ms; ts = when it finished syncing.",
+		"zfs_vdev.csv":                 "ZFS pool devices from zpool status, a row when state or counters change: read/write/checksum errors and slow I/Os since import or zpool clear.",
+		"smart_snapshot.csv":           "SMART readings per disk (hourly): model, SMR and why, temperature, power-on hours, load cycles and their rate per hour, reallocated/pending sectors, CRC errors, APM, alerts.",
+		"truenas_job.csv":              "TrueNAS jobs and pool scrubs/resilvers: start, end, method, description, state; heavy = loads the pools.",
+		"disk_info.csv":                "block devices when first seen or changed: disk name and stable ID (watched disks), current device (sdX), model, rotational, size.",
 		"incident.csv":                 "incidents: open/close time, summary, triggers (JSON: count, first, last, max, threshold per trigger).",
 		"mark.csv":                     "manual marks (e.g. \"hang\" pressed at a client).",
 		"run.csv":                      "test runs.",

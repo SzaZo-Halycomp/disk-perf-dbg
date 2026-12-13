@@ -168,6 +168,7 @@ func (b *Builder) assemble(ctx context.Context, d *Data, res Result, o Options, 
 	ports, _ := ts.Ports("ports", []uint16{3050, 8100})
 	rep.Clients = c.clients(ports)
 	rep.Firebird = c.firebird()
+	rep.Platform = c.platform()
 	rep.Modules = c.modules(res.Avail)
 	return rep
 }

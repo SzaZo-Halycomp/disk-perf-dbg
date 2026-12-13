@@ -2,6 +2,8 @@ package disks
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -66,7 +68,7 @@ func TestCollectFiltersAndRecordsInfo(t *testing.T) {
 	modtest.WriteFile(t, sys, "block/sda/size", "1953525168\n")
 	modtest.WriteFile(t, sys, "block/loop0/size", "0\n")
 
-	cfg := modtest.Config(t, "host:\n  proc: "+proc+"\n  sys: "+sys+"\n")
+	cfg := modtest.Config(t, "host:\n  proc: "+proc+"\n  sys: "+sys+"\ndisks:\n  dev_dir: "+t.TempDir()+"\n")
 	m := New(cfg)
 	if r := m.Check(ctx); !r.Available {
 		t.Fatalf("check: %s", r.Reason)
@@ -88,11 +90,13 @@ func TestCollectFiltersAndRecordsInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// sda has no by-id link here: its ID is dev-sda, its default name model + dev
+	lbl := `{"disk":"Samsung SSD 870 sda"}`
 	faw := modtest.Latest(t, env.Store, "disk.f_await_ms")
-	if len(faw) != 1 || faw[`{"dev":"sda"}`] != 50 {
+	if len(faw) != 1 || faw[lbl] != 50 {
 		t.Errorf("f_await %v: want only sda (no partition, loop filtered by include) = 50", faw)
 	}
-	if u := modtest.Latest(t, env.Store, "disk.util_pct")[`{"dev":"sda"}`]; u != 25 {
+	if u := modtest.Latest(t, env.Store, "disk.util_pct")[lbl]; u != 25 {
 		t.Errorf("util %v", u)
 	}
 
@@ -113,5 +117,63 @@ func TestBadIncludeRegexp(t *testing.T) {
 	cfg := modtest.Config(t, "modules:\n  disks: { include: \"(\" }\n")
 	if r := New(cfg).Check(context.Background()); r.Available {
 		t.Error("bad regexp accepted")
+	}
+}
+
+// Only watched disks are read; a disk keeps its series when its sdX changes.
+func TestCollectFollowsWatchedDisks(t *testing.T) {
+	ctx := context.Background()
+	proc, sys, dev := t.TempDir(), t.TempDir(), t.TempDir()
+	modtest.CopyDir(t, fixtures, proc)
+	link := func(id, to string) {
+		t.Helper()
+		_ = os.Remove(filepath.Join(dev, "disk/by-id", id))
+		if err := os.MkdirAll(filepath.Join(dev, "disk/by-id"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../../"+to, filepath.Join(dev, "disk/by-id", id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{"sdc", "sdd"} {
+		modtest.WriteFile(t, sys, "block/"+d+"/size", "100\n")
+	}
+	link("ata-DB_DISK_A1", "sdc")
+	link("ata-OTHER_B2", "sdd")
+	cfg := modtest.Config(t, "host:\n  proc: "+proc+"\n  sys: "+sys+"\ndisks:\n  dev_dir: "+dev+
+		"\n  watch:\n    - { id: ata-DB_DISK_A1, name: db }\n")
+	m := New(cfg)
+	if r := m.Check(ctx); !r.Available {
+		t.Fatal(r.Reason)
+	}
+	clock := modtest.NewClock(time.UnixMilli(5_000_000))
+	env := modtest.Env(t, m, cfg, clock)
+	if err := m.Start(ctx, env); err != nil {
+		t.Fatal(err)
+	}
+	stats := func(c, d string) string {
+		return "   8 32 sdc " + c + " 0 1000 50 1000 0 20000 3000 0 1000 5000 0 0 0 0 10 200\n" +
+			"   8 48 sdd " + d + " 0 1000 50 1000 0 20000 3000 0 1000 5000 0 0 0 0 10 200\n"
+	}
+	modtest.WriteFile(t, proc, "diskstats", stats("100", "100"))
+	if err := m.Collect(ctx, core.ProfileLight); err != nil {
+		t.Fatal(err)
+	}
+	// the db disk is now sdd (the other one took sdc): counters continue under sdd
+	link("ata-DB_DISK_A1", "sdd")
+	link("ata-OTHER_B2", "sdc")
+	clock.Advance(2 * time.Second)
+	modtest.WriteFile(t, proc, "diskstats", stats("5", "300"))
+	if err := m.Collect(ctx, core.ProfileLight); err != nil {
+		t.Fatal(err)
+	}
+	rs := modtest.Latest(t, env.Store, "disk.r_s")
+	if len(rs) != 1 || rs[`{"disk":"db"}`] != 100 {
+		t.Errorf("r/s %v: want only the db disk, 200 reads in 2 s", rs)
+	}
+	var devs string
+	_ = env.Store.DB().QueryRow(`SELECT GROUP_CONCAT(dev) FROM (SELECT dev FROM disk_info WHERE name = 'db' ORDER BY ts)`).Scan(&devs)
+	if devs != "sdc,sdd" {
+		t.Errorf("disk_info rows of db: %q (want its move recorded)", devs)
 	}
 }

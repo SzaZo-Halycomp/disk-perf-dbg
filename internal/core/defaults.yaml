@@ -25,6 +25,8 @@ docker:
 host:
   proc: /host/proc
   sys: /host/sys
+disks:
+  dev_dir: /host/dev   # the host's /dev, read-only; /dev when that is missing
 modules:
   host:          { enabled: true,  light: 30s, detailed: 5s }
   disks:         { enabled: true,  light: 30s, detailed: 2s, include: "^(sd|nvme|zd)" }

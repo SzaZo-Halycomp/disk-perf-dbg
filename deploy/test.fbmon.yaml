@@ -18,4 +18,8 @@ modules:
   net-latency: { enabled: true, interface: auto, ports: [3050, 8100] }
   tcp-stats:   { enabled: true, light: 10s, detailed: 2s }
   ping:        { enabled: true, light: 10s, detailed: 2s }
+  cgroup:      { enabled: true, light: 10s, detailed: 2s }
+  zfs:         { enabled: true, light: 10s, detailed: 5s }
+  smart:       { enabled: true, light: 1h, detailed: 1h }
+  truenas-jobs: { enabled: true, light: 60s, detailed: 15s }   # URL and key from deploy/dev/truenas.env
   demo:        { enabled: true, light: 10s, detailed: 1s }

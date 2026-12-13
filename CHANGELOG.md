@@ -79,13 +79,57 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `make scenario S=slowdisk|netdelay|lockwait|noindex|longtx`: SPEC §12 fault
   scenarios against `make test-up`; each checks the report's top verdict. Recorded
   runs in `testdata/report/` replay in the tests.
+- fbmon M8 platform modules: `cgroup` (per Docker container: CPU and throttling,
+  memory against its limit, OOM kills, cpu/io/memory pressure, I/O), `zfs` (ARC size
+  and hit ratio; every transaction group with its open/quiesce/wait/sync times, per
+  pool sync max, dirty max and txg rate; pool state changes), `smart` (hourly
+  smartctl without waking disks in standby: temperature, power-on hours, load cycles
+  per hour, reallocated/pending sectors, CRC errors, APM, SMR detection; alerts on
+  more than 20 load cycles an hour and on new bad sectors), `truenas-jobs` (TrueNAS
+  jobs and pool scrubs/resilvers over the API, 25.04+ JSON-RPC or the older
+  protocol; "heavy" jobs that load the pools).
+- Rules R8 (ZFS stall: a slow txg sync while requests waited) and R9 (a TrueNAS
+  background job during the problem); R6 also judges container throttling, memory
+  limits and OOM kills; R11 names SMR disks that were written and high load-cycle
+  rates. The report has a "NAS" section (pools, SMART, containers, jobs) and the new
+  tables as CSV.
+- `make scenario S=zfsstall` (throwaway pool behind a slow device → R8). `make
+  test-up` gives the container read-only access to the host disks for smart, and the
+  TrueNAS URL and key from `deploy/dev/truenas.env` when it exists.
+- ZFS pool health (ADR 004): the image ships `zpool`; with `/dev/zfs` mapped, the zfs
+  module reads `zpool status` each minute: per-device state, read/write/checksum
+  errors and slow I/Os (ZFS devices table, `zfs.pool_errors`), the last scrub's
+  result. Rule R12 "Pool health" and a pool device table in the report.
+- ZFS write throttle metrics `zfs.tx_delayed_s` and `zfs.tx_over_max_s`; R8 shows
+  them as evidence.
+- Network interface throughput against link speed (`nic.*` in the host module) and
+  rule R13 "Link saturated".
+- Disks by stable ID (ADR 005): a Disks page lists the host's disks (model, serial,
+  size, pool, current sdX) and saves which to watch, with a name for each, in
+  `fbmon.yaml` (`disks.watch`; the first start saves all). Charts, SMART history and
+  reports follow a disk when its sdX changes; a missing disk is shown, not an error.
+  The container reads the host's `/dev` read-only with a `b *:* r` device rule instead
+  of one `devices:` entry per disk, so an unplugged disk no longer stops it.
+- Timeline charts grouped in collapsible sections (Firebird, Storage / ZFS, Network,
+  Host, Containers); the chart picker is grouped the same way with all / none per
+  section; a chart with more than 6 lines (containers) shows the 5 busiest and one
+  "others" line.
 
 ### Changed
 
+- Event tables show numbers without float noise (7486 instead of 7485.8069…).
 - Rules and report sections live in `internal/report` instead of the modules; the
   module interface no longer has `Rules()` and `ReportSection()` (ADR 003).
 
 ### Fixed
+
+- truenas-jobs no longer keeps a job RUNNING for ever when it drops out of the
+  newest 200 jobs and TrueNAS then forgets it: R9 blamed a 5-day-old scrub.
+- Reports list only the ZFS pools seen in the range, not every pool ever recorded.
+
+- R4 (client delay) no longer blames connections that pause for the same time
+  again and again (fbmon's own polling, monitoring tools, timers), even when a
+  mark or an incident cuts one of those pauses short.
 
 - net-latency stores client think-time events only around incidents and marks
   instead of one for every idle connection.

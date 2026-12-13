@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -90,5 +91,64 @@ func TestCheckWithoutProc(t *testing.T) {
 	cfg := modtest.Config(t, "host:\n  proc: /nonexistent/proc\n")
 	if r := New(cfg).Check(context.Background()); r.Available || r.Reason == "" {
 		t.Errorf("check without proc: %+v", r)
+	}
+}
+
+func TestNICThroughput(t *testing.T) {
+	devs, err := readNetDev(fixtures + "/1/net/dev")
+	if err != nil || devs["eno1"].rxBytes == 0 || devs["lo"].rxBytes == 0 {
+		t.Fatalf("net/dev fixture %+v %v", devs["eno1"], err)
+	}
+	ctx := context.Background()
+	proc, sys := t.TempDir(), t.TempDir()
+	modtest.CopyDir(t, fixtures, proc)
+	const head = "Inter-|   Receive |  Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n"
+	netdev := func(eno1Rx, eno1Tx, bondTx, drops uint64) string {
+		return head +
+			fmt.Sprintf("  eno1: %d 0 0 %d 0 0 0 0 %d 0 0 0 0 0 0 0\n", eno1Rx, drops, eno1Tx) +
+			fmt.Sprintf(" bond0: 0 0 0 0 0 0 0 0 %d 0 0 0 0 0 0 0\n", bondTx) +
+			"veth1a: 9000000000 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n" +
+			"    lo: 9000000000 0 0 0 0 0 0 0 9000000000 0 0 0 0 0 0 0\n"
+	}
+	modtest.WriteFile(t, proc, "1/net/dev", netdev(1000, 0, 0, 0))
+	modtest.WriteFile(t, sys, "class/net/eno1/speed", "1000\n")
+	modtest.WriteFile(t, sys, "class/net/eno1/device/vendor", "0x8086\n")
+	modtest.WriteFile(t, sys, "class/net/bond0/speed", "2000\n")
+	modtest.WriteFile(t, sys, "class/net/bond0/bonding/mode", "802.3ad 4\n")
+	modtest.WriteFile(t, sys, "class/net/veth1a/speed", "10000\n")
+	modtest.WriteFile(t, sys, "class/net/lo/speed", "-1\n")
+	cfg := modtest.Config(t, "host:\n  proc: "+proc+"\n  sys: "+sys+"\n")
+	m := New(cfg)
+	clock := modtest.NewClock(time.UnixMilli(1_000_000))
+	env := modtest.Env(t, m, cfg, clock)
+	if err := m.Start(ctx, env); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Collect(ctx, core.ProfileLight); err != nil {
+		t.Fatal(err)
+	}
+	// 10 s later: eno1 received 1.2 GB (960 Mbit/s of 1000), sent 10 MB, 50 drops;
+	// bond0 sent 250 MB (200 of 2000 Mbit/s)
+	modtest.WriteFile(t, proc, "1/net/dev", netdev(1000+1_200_000_000, 10_000_000, 250_000_000, 50))
+	clock.Advance(10 * time.Second)
+	if err := m.Collect(ctx, core.ProfileLight); err != nil {
+		t.Fatal(err)
+	}
+	eno1, bond := `{"iface":"eno1"}`, `{"iface":"bond0"}`
+	for name, want := range map[string]map[string]float64{
+		"nic.rx_mbit_s": {eno1: 960, bond: 0},
+		"nic.tx_mbit_s": {eno1: 8, bond: 200},
+		"nic.util_pct":  {eno1: 96, bond: 10},
+		"nic.drops_s":   {eno1: 5, bond: 0},
+	} {
+		got := modtest.Latest(t, env.Store, name)
+		if len(got) != 2 {
+			t.Errorf("%s: %v (only eno1 and bond0: no veth, no lo)", name, got)
+		}
+		for lbl, w := range want {
+			if !modtest.Near(got[lbl], w, 1e-6) {
+				t.Errorf("%s%s = %v, want %v", name, lbl, got[lbl], w)
+			}
+		}
 	}
 }

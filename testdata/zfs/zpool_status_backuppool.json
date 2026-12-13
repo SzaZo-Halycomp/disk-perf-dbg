@@ -1,0 +1,159 @@
+{
+ "output_version": {
+  "command": "zpool status",
+  "vers_major": 0,
+  "vers_minor": 1
+ },
+ "pools": {
+  "backuppool": {
+   "name": "backuppool",
+   "state": "ONLINE",
+   "pool_guid": 1000,
+   "txg": 10606,
+   "spa_version": 5000,
+   "zpl_version": 5,
+   "status": "Mismatch between pool hostid and system hostid on imported pool.\n\tThis pool was previously imported into a system with a different hostid,\n\tand then was verbatim imported into this system.\n",
+   "action": "Export this pool on all systems on which it is imported.\n\tThen import it to correct the mismatch.\n",
+   "msgid": "ZFS-8000-EY",
+   "moreinfo": "https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-EY",
+   "scan_stats": {
+    "function": "SCRUB",
+    "state": "FINISHED",
+    "start_time": 1797117842,
+    "end_time": 1797125390,
+    "to_examine": 3887157497856,
+    "examined": 3887158935552,
+    "skipped": 201437184,
+    "processed": 180224,
+    "errors": 0,
+    "bytes_per_scan": 0,
+    "pass_start": 1797122957,
+    "scrub_pause": 0,
+    "scrub_spent_paused": 0,
+    "issued_bytes_per_scan": 1256641757184,
+    "issued": 3887139926016
+   },
+   "vdevs": {
+    "backuppool": {
+     "name": "backuppool",
+     "vdev_type": "root",
+     "guid": 1001,
+     "class": "normal",
+     "state": "ONLINE",
+     "alloc_space": 12169287008256,
+     "total_space": 39994735460352,
+     "def_space": 23668759461888,
+     "read_errors": 0,
+     "write_errors": 0,
+     "checksum_errors": 0,
+     "vdevs": {
+      "raidz2-0": {
+       "name": "raidz2-0",
+       "vdev_type": "raidz",
+       "guid": 1002,
+       "class": "normal",
+       "state": "ONLINE",
+       "alloc_space": 12169287008256,
+       "total_space": 39994735460352,
+       "def_space": 23668759461888,
+       "rep_dev_size": 39994735460352,
+       "read_errors": 0,
+       "write_errors": 0,
+       "checksum_errors": 0,
+       "vdevs": {
+        "sdf": {
+         "name": "sdf",
+         "vdev_type": "disk",
+         "guid": 1003,
+         "path": "/dev/sdf1",
+         "phys_path": "pci-0000:00:14.0-usb-0:4.3.3:1.0-scsi-0:0:0:4",
+         "devid": "ata-ST8000VX0022-2EJ112_SERIAL4-part1",
+         "class": "normal",
+         "state": "ONLINE",
+         "rep_dev_size": 7998951810663,
+         "self_healed": 45056,
+         "phys_space": 8001553432576,
+         "read_errors": 0,
+         "write_errors": 0,
+         "checksum_errors": 1,
+         "scan_processed": 45056,
+         "slow_ios": 0
+        },
+        "sdg": {
+         "name": "sdg",
+         "vdev_type": "disk",
+         "guid": 1005,
+         "path": "/dev/sdg1",
+         "phys_path": "pci-0000:00:14.0-usb-0:4.3.3:1.0-scsi-0:0:0:6",
+         "devid": "ata-ST8000VX0022-2EJ112_SERIAL6-part1",
+         "class": "normal",
+         "state": "ONLINE",
+         "rep_dev_size": 7998951810663,
+         "phys_space": 8001553432576,
+         "read_errors": 0,
+         "write_errors": 0,
+         "checksum_errors": 0,
+         "slow_ios": 0
+        },
+        "sdc": {
+         "name": "sdc",
+         "vdev_type": "disk",
+         "guid": 1007,
+         "path": "/dev/sdc1",
+         "phys_path": "pci-0000:00:14.0-usb-0:4.3.3:1.0-scsi-0:0:0:8",
+         "devid": "ata-ST8000VX0022-2EJ112_SERIAL8-part1",
+         "class": "normal",
+         "state": "ONLINE",
+         "rep_dev_size": 7998951810663,
+         "self_healed": 45056,
+         "phys_space": 8001553432576,
+         "read_errors": 0,
+         "write_errors": 0,
+         "checksum_errors": 0,
+         "slow_ios": 0
+        },
+        "sdd": {
+         "name": "sdd",
+         "vdev_type": "disk",
+         "guid": 1009,
+         "path": "/dev/sdd1",
+         "phys_path": "pci-0000:00:14.0-usb-0:4.3.3:1.0-scsi-0:0:0:10",
+         "devid": "ata-ST8000VX0022-2EJ112_SERIAL10-part1",
+         "class": "normal",
+         "state": "ONLINE",
+         "rep_dev_size": 7998951810663,
+         "self_healed": 135168,
+         "phys_space": 8001553432576,
+         "read_errors": 0,
+         "write_errors": 0,
+         "checksum_errors": 2,
+         "scan_processed": 90112,
+         "slow_ios": 0
+        },
+        "sde": {
+         "name": "sde",
+         "vdev_type": "disk",
+         "guid": 1011,
+         "path": "/dev/sde1",
+         "phys_path": "pci-0000:00:14.0-usb-0:4.3.3:1.0-scsi-0:0:0:12",
+         "devid": "ata-ST8000VX0022-2EJ112_SERIAL12-part1",
+         "class": "normal",
+         "state": "ONLINE",
+         "rep_dev_size": 7998951810663,
+         "self_healed": 45056,
+         "phys_space": 8001553432576,
+         "read_errors": 0,
+         "write_errors": 0,
+         "checksum_errors": 1,
+         "scan_processed": 45056,
+         "slow_ios": 0
+        }
+       }
+      }
+     }
+    }
+   },
+   "error_count": 0
+  }
+ }
+}

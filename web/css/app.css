@@ -196,6 +196,20 @@ form.inline input[type="text"] { min-width: 220px; }
 }
 
 .chart h3 { margin: 0 0 4px 8px; font-size: 13px; font-weight: 600; }
+
+.picker-wrap { margin-bottom: 12px; }
+.picker-wrap > summary, .chart-section > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.picker-section { margin: 6px 0 2px 14px; }
+.picker-head { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; }
+.picker-section .chart-picker { margin-bottom: 4px; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent, #2f6fd6); cursor: pointer; font: inherit; font-size: 12px; }
+.chart-section { margin-bottom: 8px; }
+/* two columns on wide screens: half the scrolling */
+.chart-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(620px, 1fr)); gap: 0 10px; }
+.chart-grid .chart { min-width: 0; }
+.disk-name { min-width: 300px; }
+.nowrap { white-space: nowrap; }
+.chart-section > summary { font-size: 15px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
 .chart h3 .unit { color: var(--muted); font-weight: 400; }
 .uplot, .uplot .u-legend { font-family: inherit; color: var(--text); }
 .u-legend { font-size: 12px; }
