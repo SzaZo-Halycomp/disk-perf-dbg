@@ -27,6 +27,8 @@ type Deps struct {
 	Reports *ReportDeps
 	// Disks serves the Disks page; nil switches the endpoints off.
 	Disks *DisksDeps
+	// Network serves the Network page (ADR 007); nil switches the endpoints off.
+	Network *NetworkDeps
 	// Firebird is the shared client; nil when no firebird section is configured.
 	Firebird *firebird.Client
 	Clock    core.Clock

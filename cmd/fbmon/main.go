@@ -96,6 +96,9 @@ func run() int {
 	cfg.Watch.SetPersist(func(list []core.WatchedDisk) error {
 		return core.SetDiskWatchInFile(*configPath, list)
 	})
+	cfg.Targets.SetPersist(func(list []core.NetTarget) error {
+		return core.SetPingTargetsInFile(*configPath, list)
+	})
 	runs := core.NewRuns(st, mgr.Scheduler(), bus, core.SystemClock, log, cfg.Incidents.MarkKeyword)
 	// Resume before the modules start, so their first cycle already uses
 	// the run's profile.
@@ -127,6 +130,7 @@ func run() int {
 		Reports:   reports,
 		Firebird:  fb,
 		Disks:     &web.DisksDeps{Watch: cfg.Watch, Sys: cfg.Host.Sys, DevDir: cfg.Disks.DevDir},
+		Network:   &web.NetworkDeps{Targets: cfg.Targets, Proc: cfg.Host.Proc},
 		Clock:     core.SystemClock,
 		Log:       log,
 		Static:    webfiles.Files,

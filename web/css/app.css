@@ -171,6 +171,7 @@ table.plain.kv th { text-transform: none; font-size: 13px; letter-spacing: 0; pa
 
 .state-ok { color: var(--ok); }
 .state-bad { color: var(--bad); }
+.state-warn { color: var(--warn); }
 .state-off { color: var(--muted); }
 
 form.inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
