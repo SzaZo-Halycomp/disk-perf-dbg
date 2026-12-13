@@ -1,0 +1,19 @@
+# deploy/examples/network-watch.yml
+# Network watch (ADR 007, SPEC §11.7): an always-on, wired Linux machine (PC, NAS or
+# Raspberry Pi) that pings the path out and names the part that failed (R14).
+# On a Raspberry Pi: load the fbmon:arm64 image (make image PLATFORM=linux/arm64) and
+# `docker tag fbmon:arm64 fbmon:latest`.
+services:
+  fbmon:
+    image: fbmon:latest
+    container_name: fbmon
+    network_mode: host
+    cap_add: [NET_RAW]
+    environment:
+      TZ: Europe/Budapest
+    volumes:
+      - ./config:/config
+      - ./data:/data
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+    restart: unless-stopped

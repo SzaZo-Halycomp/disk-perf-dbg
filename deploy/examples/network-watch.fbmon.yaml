@@ -1,0 +1,26 @@
+# network-watch.fbmon.yaml: copy to ./config/fbmon.yaml next to network-watch.yml.
+# At the first start fbmon finds the router, the provider's first hop and two public
+# addresses and saves them as ping targets; add always-on devices (switch, access
+# point, NAS) on the Network page and give each its layer.
+storage:
+  raw_retention_days: 7          # 3 on an SD card; outages and 1-minute rollups stay longer
+modules:
+  host:         { enabled: true }
+  ping:         { enabled: true, light: 2s, detailed: 1s, count: 1, auto_clients: false, discover: true }
+  net-path:     { enabled: true }
+  # nothing else is needed here
+  disks:        { enabled: false }
+  cgroup:       { enabled: false }
+  fsync-probe:  { enabled: false }
+  zfs:          { enabled: false }
+  smart:        { enabled: false }
+  truenas-jobs: { enabled: false }
+  net-latency:  { enabled: false }
+  tcp-stats:    { enabled: false }
+  fb-header:    { enabled: false }
+  fb-mon:       { enabled: false }
+  fb-probe:     { enabled: false }
+  fb-trace:     { enabled: false }
+  fb-locks:     { enabled: false }
+  fb-log:       { enabled: false }
+  demo:         { enabled: false }

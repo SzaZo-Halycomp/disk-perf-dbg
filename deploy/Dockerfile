@@ -1,7 +1,10 @@
 # fbmon production image (SPEC §2): static Go binary on a small alpine runtime.
 # Build from the repo root: docker build -t fbmon:latest -f deploy/Dockerfile .
+# Another platform (Raspberry Pi, ADR 007): make image PLATFORM=linux/arm64. Go
+# cross-compiles on the build machine; only the runtime's apk step runs as the
+# target, so a foreign platform needs binfmt/qemu (qemu-user-static).
 
-FROM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -9,7 +12,9 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY web ./web
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath \
+ARG TARGETOS=linux
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X main.version=${VERSION}" \
       -o /out/fbmon ./cmd/fbmon
 

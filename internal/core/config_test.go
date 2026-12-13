@@ -176,3 +176,28 @@ func TestExampleExcerptsLoad(t *testing.T) {
 		}
 	}
 }
+
+// The network watch excerpt runs only what it needs (ADR 007): every module
+// the defaults switch on is listed and off, except host, ping and net-path.
+func TestNetworkWatchExcerpt(t *testing.T) {
+	data, err := os.ReadFile("../../deploy/examples/network-watch.fbmon.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ParseConfig(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := map[string]bool{}
+	for name, m := range cfg.Modules {
+		if m.IsEnabled() {
+			on[name] = true
+		}
+	}
+	if len(on) != 3 || !on["host"] || !on["ping"] || !on["net-path"] {
+		t.Errorf("enabled modules %v", on)
+	}
+	if p, _ := cfg.Module("ping"); p.Light != 2*time.Second || p.Int("count", 0) != 1 || !p.Bool("discover", false) {
+		t.Errorf("ping %+v", p)
+	}
+}

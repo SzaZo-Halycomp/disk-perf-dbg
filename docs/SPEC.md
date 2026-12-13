@@ -1116,8 +1116,12 @@ docker load < /mnt/<pool>/fbmon/fbmon.tar.gz
 
 (Alternative: push to a private registry or GHCR and reference it in `image:`.)
 
-For a Raspberry Pi (64-bit OS): `make image PLATFORM=linux/arm64` (ADR 007), then
-`docker save` / `docker load` as above.
+For a Raspberry Pi (64-bit OS): `make image PLATFORM=linux/arm64` (ADR 007), tagged
+`fbmon:arm64`, then `docker save` / `docker load` as above and
+`docker tag fbmon:arm64 fbmon:latest` on the Pi. Go cross-compiles on the build machine;
+the runtime's `apk add` runs as arm64, so an x86 build machine needs binfmt/qemu
+(`qemu-user-static`); `make image` says so when it is missing. Building on the Pi itself
+also works (`make image`).
 
 ### 11.7 Network watch — home or office network (ADR 007)
 
@@ -1174,6 +1178,16 @@ modules:
     alpine container forwarding and serving DNS) → "isp" → "internet" stand-in;
     `make scenario S=routerdown|ispdown|dnsdown|lanbox` pauses or breaks one of them
     → R14 names that part.
+    As built: `make netlab-up` (`deploy/netlab/`) starts `lab-router` (192.168.77.1 /
+    100.64.77.2, dnsmasq forwarding), `lab-isp` (100.64.77.1 / 198.51.100.1),
+    `lab-internet` (198.51.100.10: DNS for example.com, TCP 443), `lab-lanbox`
+    (192.168.77.5) and `lab-fbmon` (192.168.77.20, UI on 127.0.0.1:18090) with the
+    network watch setup. Each container replaces Docker's default route with the
+    lab's, so nothing leaves the lab; the networks are not `internal` because
+    Docker's isolation rules drop routed traffic on hosts with br_netfilter.
+    routerdown pauses the router 60 s ("restart or power loss likely"), ispdown the
+    ISP box 90 s, dnsdown stops the internet's DNS server 90 s, lanbox pauses the LAN
+    device 90 s; each wants R14 as the top verdict and its part named.
 - Each rule needs one automated test using recorded fixture data and one manual
   scenario above.
 
