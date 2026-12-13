@@ -4,7 +4,10 @@
 GO_IMAGE   ?= golang:1.27-alpine
 GO_CACHE   ?= $(HOME)/.cache/fbmon-go
 VERSION    ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
-IMAGE      ?= fbmon:latest
+# PLATFORM: build for another platform (make image PLATFORM=linux/arm64 for a
+# Raspberry Pi, ADR 007); its image is tagged fbmon:<arch>, latest stays native.
+PLATFORM   ?=
+IMAGE      ?= fbmon:$(if $(PLATFORM),$(lastword $(subst /, ,$(PLATFORM))),latest)
 DEV_COMPOSE = docker compose -f deploy/docker-compose.dev.yml
 # loadgen joins once tools/loadgen exists (later milestone).
 DEV_SERVICES ?= firebird fbmon
@@ -27,7 +30,7 @@ FB_TEST_HOST ?= 127.0.0.1
 FB_TEST_ENV = FBMON_TEST_FB_HOST=$(FB_TEST_HOST) FB_PASSWORD=$(FB_TEST_PASSWORD) FBMON_TEST_DOCKER_CONTAINER=fb-dev
 endif
 
-.PHONY: build test lint fmt tidy run image test-fb fb-tests test-net test-up test-down dev-up dev-down compose-check scenario
+.PHONY: build test lint fmt tidy run image test-fb fb-tests test-net test-up test-down dev-up dev-down compose-check scenario netlab-up netlab-down
 
 $(GO_CACHE):
 	@mkdir -p $@
@@ -116,7 +119,12 @@ test-down:
 	-docker rm -f fbmon-test
 
 image:
-	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) -f deploy/Dockerfile .
+ifneq ($(PLATFORM),)
+	@docker run --rm --platform $(PLATFORM) alpine:3 true >/dev/null 2>&1 || { \
+	  echo "This host cannot run $(PLATFORM) containers: install qemu-user-static (binfmt) first," >&2; \
+	  echo "e.g. sudo apt install qemu-user-static, or build on the target machine." >&2; exit 1; }
+endif
+	docker build $(if $(PLATFORM),--platform $(PLATFORM)) --build-arg VERSION=$(VERSION) -t $(IMAGE) -f deploy/Dockerfile .
 
 dev-up:
 	$(DEV_COMPOSE) up -d --build $(DEV_SERVICES)
@@ -126,13 +134,27 @@ dev-down:
 
 # Every compose file must stay valid (M0 acceptance check).
 compose-check:
-	@for f in deploy/examples/*.yml deploy/docker-compose.dev.yml; do \
+	@for f in deploy/examples/*.yml deploy/docker-compose.dev.yml deploy/netlab/compose.yml; do \
 	  FB_PASSWORD=x docker compose -f $$f config -q && echo "ok  $$f" || exit 1; \
 	done
 
-# Fault scenarios (SPEC §12) against make test-up: S=slowdisk|netdelay|lockwait|noindex|longtx|zfsstall.
+# Network lab (SPEC §12, ADR 007): router, isp, internet and lanbox containers and an
+# fbmon behind them (UI on 127.0.0.1:18090), for S=routerdown|ispdown|dnsdown|lanbox.
+NETLAB = docker compose -f deploy/netlab/compose.yml
+netlab-up: image
+	docker build -q -t fbmon-netlab:latest -f deploy/netlab/Dockerfile .
+	@mkdir -p deploy/netlab/run/config deploy/netlab/run/data
+	@[ -f deploy/netlab/run/config/fbmon.yaml ] || cp deploy/netlab/fbmon.yaml deploy/netlab/run/config/fbmon.yaml
+	$(NETLAB) up -d --force-recreate
+	@echo "network lab: fbmon on http://127.0.0.1:18090/"
+
+netlab-down:
+	$(NETLAB) down
+
+# Fault scenarios (SPEC §12) against make test-up: S=slowdisk|netdelay|lockwait|noindex|longtx|zfsstall;
+# against make netlab-up: S=routerdown|ispdown|dnsdown|lanbox.
 # Each injects its fault, asks fbmon for a range report and fails when the top
 # verdict is not the expected one. slowdisk and netdelay use sudo.
 scenario:
-	@[ -x deploy/scenarios/$(S).sh ] || { echo "make scenario S=slowdisk|netdelay|lockwait|noindex|longtx|zfsstall" >&2; exit 2; }
+	@[ -x deploy/scenarios/$(S).sh ] || { echo "make scenario S=slowdisk|netdelay|lockwait|noindex|longtx|zfsstall|routerdown|ispdown|dnsdown|lanbox" >&2; exit 2; }
 	deploy/scenarios/$(S).sh

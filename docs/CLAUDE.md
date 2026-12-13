@@ -138,6 +138,9 @@ make test-fb       # Firebird and Docker tests incl. live ones against the dev f
 make test-net      # network modules' live tests (capture, netlink, ICMP) in a privileged container
 make dev-up        # docker compose -f deploy/docker-compose.dev.yml up -d (firebird:5 + fbmon + loadgen)
 make scenario S=slowdisk|netdelay|lockwait|longtx|noindex   # fault + report, checks the top verdict (needs make test-up)
+make netlab-up     # network lab: router, isp, internet, lanbox containers + fbmon on 127.0.0.1:18090
+make scenario S=routerdown|ispdown|dnsdown|lanbox             # network watch faults → R14 (needs make netlab-up)
+make image PLATFORM=linux/arm64                               # Raspberry Pi image fbmon:arm64 (needs qemu-user-static on x86)
 make image         # build production image
 ```
 

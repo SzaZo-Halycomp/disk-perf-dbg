@@ -1,0 +1,63 @@
+# Network lab for the network watch scenarios (SPEC §12, ADR 007):
+# make netlab-up, then make scenario S=routerdown|ispdown|dnsdown|lanbox.
+# fbmon's UI: http://127.0.0.1:18090/
+name: netlab
+x-device: &device
+  image: fbmon-netlab:latest
+  cap_add: [NET_ADMIN]
+  init: true
+services:
+  router:
+    <<: *device
+    container_name: lab-router
+    command: [router]
+    sysctls: { net.ipv4.ip_forward: 1 }
+    networks:
+      lan: { ipv4_address: 192.168.77.1 }
+      wan: { ipv4_address: 100.64.77.2 }
+  isp:
+    <<: *device
+    container_name: lab-isp
+    command: [isp]
+    sysctls: { net.ipv4.ip_forward: 1 }
+    networks:
+      wan: { ipv4_address: 100.64.77.1 }
+      net: { ipv4_address: 198.51.100.1 }
+  internet:
+    <<: *device
+    container_name: lab-internet
+    command: [internet]
+    networks:
+      net: { ipv4_address: 198.51.100.10 }
+  lanbox:
+    <<: *device
+    container_name: lab-lanbox
+    command: [lanbox]
+    networks:
+      lan: { ipv4_address: 192.168.77.5 }
+  fbmon:
+    image: ${FBMON_IMAGE:-fbmon:latest}
+    container_name: lab-fbmon
+    cap_add: [NET_RAW, NET_ADMIN]
+    entrypoint: ["/bin/sh", "-c", "ip route replace default via 192.168.77.1 && exec /usr/local/bin/fbmon"]
+    environment:
+      TZ: ${TZ:-Europe/Budapest}
+    volumes:
+      - ./run/config:/config
+      - ./run/data:/data
+    ports: ["127.0.0.1:18090:8080"]
+    networks:
+      lan: { ipv4_address: 192.168.77.20 }
+      mgmt: {}
+    depends_on: [router, isp, internet, lanbox]
+# Not internal: Docker's isolation rules would drop the routed lab traffic on
+# hosts with br_netfilter. Gateways are .254 so the devices can take .1.
+networks:
+  lan:
+    ipam: { config: [{ subnet: 192.168.77.0/24, gateway: 192.168.77.254 }] }
+  wan:
+    ipam: { config: [{ subnet: 100.64.77.0/24, gateway: 100.64.77.254 }] }
+  net:
+    ipam: { config: [{ subnet: 198.51.100.0/24, gateway: 198.51.100.254 }] }
+  mgmt:
+    ipam: { config: [{ subnet: 172.31.77.0/24 }] }

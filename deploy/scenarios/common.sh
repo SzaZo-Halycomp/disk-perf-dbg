@@ -52,3 +52,28 @@ report() {
 	*) return 1 ;;
 	esac
 }
+
+# netlab_fault NAME SECONDS EXPECT TEXT FAULT RESTORE: network lab scenario
+# (make netlab-up). Runs FAULT, waits SECONDS, runs RESTORE, then wants a range
+# report whose top verdict is EXPECT and whose summary contains TEXT.
+netlab_fault() {
+	until curl -fsS "$FBMON_URL/api/network" 2>/dev/null | grep -q '"loss_pct":0'; do sleep 2; done
+	sleep 30 # a quiet stretch before the fault
+	from=$(now_ms)
+	log "$1: $5"
+	sh -c "$5"
+	sleep "$2"
+	log "$1: $6"
+	sh -c "$6"
+	sleep 40 # recovery: the outage closes, the incident after 30 s
+	to=$(now_ms)
+	res=$(curl -fsS -X POST "$FBMON_URL/api/reports" -H 'Content-Type: application/json' \
+		-d "{\"scope\":\"range\",\"from\":$((from - 20000)),\"to\":$to,\"name\":\"scenario-$1\"}")
+	top=$(echo "$res" | sed -n 's/.*"top_verdict":"\([^"]*\)".*/\1/p')
+	id=$(echo "$res" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+	echo "scenario $1: top verdict: $top (want $3, naming \"$4\")"
+	echo "report: $FBMON_URL/api/reports/$id/html"
+	case "$top" in "$3 "*) ;; *) return 1 ;; esac
+	html=$(curl -fsS "$FBMON_URL/api/reports/$id/html")
+	case "$html" in *"$4"*) ;; *) echo "the report does not say: $4" >&2; return 1 ;; esac
+}

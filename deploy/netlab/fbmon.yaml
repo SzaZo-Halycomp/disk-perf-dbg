@@ -1,0 +1,35 @@
+# fbmon in the network lab: the network watch setup (deploy/examples/network-watch.fbmon.yaml)
+# with the lab's targets and DNS. host.proc/sys are the container's own: its network
+# namespace is the lab's.
+host: { proc: /proc, sys: /sys }
+storage:
+  raw_retention_days: 2
+modules:
+  host:         { enabled: true }
+  ping:
+    enabled: true
+    light: 2s
+    detailed: 1s
+    count: 1
+    auto_clients: false
+    targets:
+      - { addr: 192.168.77.5, name: lanbox, layer: lan }
+      - { addr: 192.168.77.1, name: router, layer: router }
+      - { addr: 100.64.77.1, name: ISP gateway, layer: isp }
+      - { addr: 198.51.100.10, name: internet, layer: internet }
+  net-path:     { enabled: true, connect: ["198.51.100.10:443"], dns: { names: [example.com], servers: [gateway, 198.51.100.10] } }
+  disks:        { enabled: false }
+  cgroup:       { enabled: false }
+  fsync-probe:  { enabled: false }
+  zfs:          { enabled: false }
+  smart:        { enabled: false }
+  truenas-jobs: { enabled: false }
+  net-latency:  { enabled: false }
+  tcp-stats:    { enabled: false }
+  fb-header:    { enabled: false }
+  fb-mon:       { enabled: false }
+  fb-probe:     { enabled: false }
+  fb-trace:     { enabled: false }
+  fb-locks:     { enabled: false }
+  fb-log:       { enabled: false }
+  demo:         { enabled: false }

@@ -29,6 +29,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   minutes and after each outage. Changes are listed in Events → "Network path changes".
   R14 now also names this machine's link, DNS (everywhere, or only the router's) and a
   single site that cannot be reached.
+- Network watch, step 5 (ADR 007): `deploy/examples/network-watch.yml` and
+  `network-watch.fbmon.yaml` (host, ping every 2 s with discovery, net-path; everything
+  else off), `make image PLATFORM=linux/arm64` for a Raspberry Pi (image `fbmon:arm64`),
+  and a network lab (`make netlab-up`, `deploy/netlab/`) with the scenarios
+  `routerdown`, `ispdown`, `dnsdown` and `lanbox`.
 - fbmon M2 modules: `host` (CPU user/system/iowait/steal, load, memory/swap, PSI
   avg10 and share of the interval from the totals), `disks` (iostat -x values per
   device including flushes f/s and f_await, device model/rotational/size as events),
