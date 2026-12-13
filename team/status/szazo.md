@@ -1,13 +1,13 @@
 # Status: szazo
 
-- **Updated:** 2026-12-13 12:38 on k3s-1
+- **Updated:** 2026-12-13 13:21 on k3s-1
 - **Branch:** wip/szazo/m8-platform
 - **Last session note:** team/sessions/2026-12/2026-12-12-szazo-m8-platform.md
 
 ## Now (claimed)
 
 - m8-platform: fbmon milestone M8 (platform modules cgroup, zfs, smart, truenas-jobs; rules R8, R9, R11 SMR/load cycles, R6 cgroup throttling)
-- m8-platform (into PR #10): truenas-jobs stale RUNNING job fix; zfs pool health/errors, NIC throughput vs link speed, ZFS write throttle; timeline grouped by section
+- m8-platform (into PR #10): truenas-jobs stale RUNNING job fix; zfs pool health/errors, NIC throughput vs link speed, ZFS write throttle; timeline grouped by section; disks by stable ID + Disks page (ADR 005)
 
 ## Next
 
@@ -23,6 +23,7 @@
 
 ## Done recently
 
+- 2026-12-13 (PR #10): disks by stable by-id ID (ADR 005): `disks.watch` saved in fbmon.yaml (first start saves all), Disks page, metrics `disk=<name>` follow a disk across sdX changes, container reads host /dev ro with `b *:* r` (no per-disk devices). Live: 6 disks saved; sdc lost its udev by-id links but still writes in backuppool (fbmon calls it `dev-sdc`); usb- IDs are shared by enclosure bays, never matched.
 - 2026-12-13 (PR #10): truenas-jobs closes jobs that drop out of the newest list (R9 blamed a 5-day-old scrub); zfs pool health via `zpool status -j` + `/dev/zfs` (ADR 004), write throttle, `nic.*` link use; rules R12 Pool health, R13 Link saturated; report lists only pools seen in the range; timeline in sections. Live on k3s-1 during a copy to backuppool: R13 eno1 99 % receiving, R12 checksum errors on sdd/sde/sdf.
 - TrueNAS deployment steps for M8 acceptance worked out (2026-12-12 note); no code changes.
 - M8 live: truenas-jobs against the real TrueNAS (dev network pinned to 172.30.0.0/24; local `tls_verify: false`); R9 scrub check top at 60 %. Fixed R4 firing on fbmon's own poller when a mark cut its pause short (`TestR4PollerCutShort`). Pushed to PR #10, CI green, description updated.
