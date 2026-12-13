@@ -34,7 +34,7 @@ stable ID instead of sdX. All of it goes into PR #10.
 
 ## Next steps
 
-1. Open http://192.168.201.81:18080/#disks and #timeline on k3s-1 (`make test-up` if down) and check the pages look right.
+1. Open <http://192.168.201.81:18080/#disks> and #timeline on k3s-1 (`make test-up` if down) and check the pages look right.
 2. On k3s-1: `sudo udevadm trigger --subsystem-match=block`; then on the Disks page tick sdc's real ID, untick `dev-sdc`, save. Or, if sdc is to go, check `zpool status backuppool` first.
 3. After the copy: `zpool clear backuppool`, scrub; see whether R12 reports new checksum errors (USB hub suspected).
 4. Merge PR #10 (szazo).
