@@ -276,7 +276,7 @@ func (e *Env) stall() (Evidence, bool) {
 	return ev, ok
 }
 
-// Rules are the verdict rules, R1–R13 (SPEC §7.3).
+// Rules are the verdict rules, R1–R14 (SPEC §7.3).
 var Rules = []Rule{
 	{ID: "R1", Title: "Disk sync bottleneck", Kind: KindCause,
 		Modules: []string{"fsync-probe", "disks", "host", "fb-probe", "net-latency", "fb-trace"}, Eval: ruleDisk},
@@ -292,6 +292,7 @@ var Rules = []Rule{
 	{ID: "R11", Title: "Config risk", Kind: KindFinding, Modules: []string{"fb-header", "smart"}, Eval: ruleConfig},
 	{ID: "R12", Title: "Pool health", Kind: KindFinding, Modules: []string{"zfs"}, Eval: rulePoolHealth},
 	{ID: "R13", Title: "Link saturated", Kind: KindFinding, Modules: []string{"host"}, Eval: ruleLink},
+	{ID: "R14", Title: "Network path", Kind: KindCause, Modules: []string{"ping"}, Eval: ruleNetPath},
 }
 
 // Thresholds of the rules that SPEC §7.3 names.
