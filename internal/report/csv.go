@@ -257,6 +257,7 @@ summaries are (` + "`mon_*_summary.csv`" + `).
 		"zfs_vdev.csv":                 "ZFS pool devices from zpool status, a row when state or counters change: read/write/checksum errors and slow I/Os since import or zpool clear.",
 		"smart_snapshot.csv":           "SMART readings per disk (hourly): model, SMR and why, temperature, power-on hours, load cycles and their rate per hour, reallocated/pending sectors, CRC errors, APM, alerts.",
 		"net_outage.csv":               "outages of the configured ping targets (Network page): down after 3 lost rounds in a row, back after 2 answered; target name, address, layer (lan, router, isp, internet), the target it is behind, lost rounds and echoes. ts_end empty: still down.",
+		"net_path_change.csv":          "net-path: this machine's link (up/down, speed), its addresses, the default gateway, and the traceroute hops (first one, then each change); old and new value.",
 		"truenas_job.csv":              "TrueNAS jobs and pool scrubs/resilvers: start, end, method, description, state; heavy = loads the pools.",
 		"disk_info.csv":                "block devices when first seen or changed: disk name and stable ID (watched disks), current device (sdX), model, rotational, size.",
 		"incident.csv":                 "incidents: open/close time, summary, triggers (JSON: count, first, last, max, threshold per trigger).",

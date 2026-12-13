@@ -35,8 +35,11 @@ func TestDefaultsMatchSpec(t *testing.T) {
 	if nl, _ := cfg.Module("net-latency"); nl.Light != 0 || nl.Extra["stall_ms"] != 1000 {
 		t.Errorf("net-latency default: %+v", nl)
 	}
-	if len(cfg.Modules) != 17 {
-		t.Errorf("got %d default modules, want 17 (16 from SPEC §8 + demo)", len(cfg.Modules))
+	if len(cfg.Modules) != 18 {
+		t.Errorf("got %d default modules, want 18 (17 from SPEC §8 + demo)", len(cfg.Modules))
+	}
+	if np, _ := cfg.Module("net-path"); np.IsEnabled() {
+		t.Error("net-path must be disabled by default (network watch turns it on)")
 	}
 }
 

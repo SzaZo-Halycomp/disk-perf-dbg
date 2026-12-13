@@ -393,6 +393,17 @@ cannot see, every interval (default light 10 s, detailed 5 s):
 - **neighbours**: the host's neighbour table (`/host/proc/net/arp`) as suggestions for
   the Network page (address, MAC, vendor prefix when known); read, never probed.
 
+As built: `link.up` is 1 with carrier and operstate up (or unknown); with no default
+route (DHCP dropped it with the cable) the last interface is read. `path.route` is 1
+with a default route. DNS asks for an A record over UDP straight to the server (no
+search domains, cache or `/etc/hosts`); `gateway` with no default route counts as
+failed. A connect to a host name resolves it first (IPv4 preferred) and times only
+the handshake. The traceroute goes to 1.1.1.1 (8 hops, 700 ms a hop) at start, every
+`trace_every` and when an outage ends, at most once a minute; a trace with no answer
+records nothing. Without CAP_NET_RAW the rest runs. `net_path_change` rows: kind
+`link`, `address`, `gateway`, `hops` (old, new). The neighbour suggestions come from
+the Network page (step 1), not from this module.
+
 ### 5.4 Firebird group
 
 Connection: pure-Go driver `github.com/nakagami/firebirdsql` (verify: Srp/Srp256
@@ -739,8 +750,12 @@ Generated into `/data/reports/<timestamp>-<name>/` and downloadable as a ZIP:
     device 75 %, named with the devices `via` it. A target that stops answering while
     the ones behind it answer (the router or ISP hop limiting pings, one public
     address) is 30 %, not a cause. The longest most confident failure is the summary;
-    the others are evidence. This machine's link, DNS and single sites come with
-    net-path (M10 step 4).
+    the others are evidence. With net-path: an outage while this machine's
+    `link.up` was 0 is "this machine's link" (90 %, also without outages); names
+    failing through every DNS server for 2+ rounds while an address could be
+    connected is DNS (75 %), only through the router (`gateway`) 70 %; one connect
+    target failing 2+ rounds while another connects is one site (30 %). DNS and
+    sites are not judged during an outage or link loss.
   - R8 also shows the write throttle (`zfs.tx_over_max_s`, else `zfs.tx_delayed_s`)
     as evidence.
 - **CSV export with `none`:** `sql` becomes `stmt_kind`, `stmt_object`,

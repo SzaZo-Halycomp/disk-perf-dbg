@@ -18,6 +18,7 @@ import (
 	"fbmon/internal/modules/fsyncprobe"
 	"fbmon/internal/modules/host"
 	"fbmon/internal/modules/netlatency"
+	"fbmon/internal/modules/netpath"
 	"fbmon/internal/modules/ping"
 	"fbmon/internal/modules/smart"
 	"fbmon/internal/modules/tcpstats"
@@ -40,6 +41,7 @@ func All(cfg *core.Config, fb *firebird.Client, dk *docker.Client) []core.Module
 		netlatency.New(cfg, dk),
 		tcpstats.New(cfg, dk),
 		ping.New(cfg),
+		netpath.New(cfg),
 		fbheader.New(fb),
 		fbmon.New(cfg, fb),
 		fbprobe.New(cfg, fb),

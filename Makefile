@@ -74,7 +74,7 @@ fb-tests: | $(GO_CACHE)
 # They need what the modules need in production (SPEC §11.0): host network,
 # host pid namespace, CAP_NET_RAW/NET_ADMIN/SYS_ADMIN, docker.sock. The test
 # binaries are built as you; only the binaries run as root, in a container.
-NET_TEST_PKGS = netlatency tcpstats ping
+NET_TEST_PKGS = netlatency tcpstats ping netpath
 NET_TEST_BIN  = $(CURDIR)/build/nettest
 test-net: | $(GO_CACHE)
 	docker compose -f deploy/docker-compose.dev.yml up -d --wait firebird
