@@ -6,6 +6,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Network watch, step 1 (ADR 007): a **Network** page to choose ping targets and place each
+  on the path out (`lan`, `router`, `isp`, `internet`, and "behind" another device), with
+  their current answer and RTT. It suggests the router (default route), the provider's first
+  public hop ("Find ISP hop" runs a traceroute), public addresses and devices from the host's
+  neighbour table; nothing is scanned. Saved in `modules.ping.targets`; ping uses the list from
+  its next round and labels points with `target` and `layer`. `ping.discover: true` fills an
+  empty list at the first start.
 - fbmon M2 modules: `host` (CPU user/system/iowait/steal, load, memory/swap, PSI
   avg10 and share of the interval from the totals), `disks` (iostat -x values per
   device including flushes f/s and f_await, device model/rotational/size as events),

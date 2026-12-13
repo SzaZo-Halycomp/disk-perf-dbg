@@ -22,17 +22,42 @@ func TestTargets(t *testing.T) {
 	ev("fb-mon", t0, "10.0.0.7")
 	// configured first, then the connected clients sorted; loopback dropped,
 	// a configured address not repeated, capped at max_targets
-	if got, want := m.Targets(t0), []string{"10.0.0.1", "router.lan", "10.0.0.5", "10.0.0.6"}; !reflect.DeepEqual(got, want) {
+	if got, want := addrs(m.Targets(t0)), []string{"10.0.0.1", "router.lan", "10.0.0.5", "10.0.0.6"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v want %v", got, want)
 	}
 	// 10.0.0.5 and .6 disconnected: tcp-stats' next list replaces the old one
 	ev("tcp-stats", t0.Add(30*time.Second))
-	if got, want := m.Targets(t0.Add(30*time.Second)), []string{"10.0.0.1", "router.lan", "10.0.0.7"}; !reflect.DeepEqual(got, want) {
+	if got, want := addrs(m.Targets(t0.Add(30*time.Second))), []string{"10.0.0.1", "router.lan", "10.0.0.7"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("after disconnect: got %v want %v", got, want)
 	}
 	// fb-mon stopped publishing: its list expires
-	if got := m.Targets(t0.Add(11 * time.Minute)); !reflect.DeepEqual(got, []string{"10.0.0.1", "router.lan"}) {
+	if got := addrs(m.Targets(t0.Add(11 * time.Minute))); !reflect.DeepEqual(got, []string{"10.0.0.1", "router.lan"}) {
 		t.Errorf("after ttl: %v", got)
+	}
+}
+
+func addrs(ts []core.NetTarget) []string {
+	var out []string
+	for _, t := range ts {
+		out = append(out, t.Addr)
+	}
+	return out
+}
+
+// The Network page changes the list while the module runs: the next round
+// uses it.
+func TestTargetsFollowNetworkPage(t *testing.T) {
+	cfg := modtest.Config(t, "modules:\n  ping:\n    targets: [\"10.0.0.1\"]\n    auto_clients: false\n")
+	m := New(cfg)
+	if err := cfg.Targets.Set([]core.NetTarget{{Addr: "192.168.1.1", Name: "router", Layer: core.LayerRouter}}); err != nil {
+		t.Fatal(err)
+	}
+	got := m.Targets(time.Now())
+	if len(got) != 1 || got[0].Name != "router" || got[0].Layer != core.LayerRouter {
+		t.Errorf("targets %+v", got)
+	}
+	if r := New(modtest.Config(t, "modules:\n  ping:\n    auto_clients: false\n")).Check(context.Background()); r.Available {
+		t.Error("available with nothing to ping")
 	}
 }
 

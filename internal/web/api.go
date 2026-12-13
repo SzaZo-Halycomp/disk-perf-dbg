@@ -28,6 +28,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/incidents/{id}", s.getIncident)
 	s.reportRoutes(mux)
 	s.diskRoutes(mux)
+	s.networkRoutes(mux)
 	mux.HandleFunc("POST /api/marks", s.addMark)
 	mux.HandleFunc("GET /api/modules", s.listModules)
 	mux.HandleFunc("PUT /api/modules/{name}", s.updateModule)

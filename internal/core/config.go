@@ -31,6 +31,8 @@ type Config struct {
 
 	// Watch is the live disk watch list, from Disks.Watch (ADR 005).
 	Watch *DiskWatch `yaml:"-"`
+	// Targets is the live ping target list, from modules.ping.targets (ADR 007).
+	Targets *NetTargets `yaml:"-"`
 }
 
 type ServerConfig struct {
@@ -239,6 +241,12 @@ func ParseConfig(data []byte) (*Config, error) {
 		return nil, err
 	}
 	cfg.Watch = NewDiskWatch(cfg.Disks.Watch)
+	ping := cfg.Modules["ping"]
+	targets, err := ParseNetTargets(ping.Extra["targets"])
+	if err != nil {
+		return nil, fmt.Errorf("modules.ping: %w", err)
+	}
+	cfg.Targets = NewNetTargets(targets)
 	return cfg, nil
 }
 

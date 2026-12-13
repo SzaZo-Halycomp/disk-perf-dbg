@@ -58,6 +58,42 @@ func SetDiskWatchInFile(path string, list []WatchedDisk) error {
 	})
 }
 
+// SetPingTargetsInFile saves modules.ping.targets (ADR 007) in the YAML
+// file at path, like SetModuleEnabledInFile: a target with only an address
+// as a plain string, others as {addr, name, layer, via}.
+func SetPingTargetsInFile(path string, list []NetTarget) error {
+	return editConfigFile(path, func(root *yaml.Node) error {
+		mods := mappingChild(root, "modules", 0)
+		ping := mappingChild(mods, "ping", yaml.FlowStyle)
+		str := func(v string) *yaml.Node {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v, Style: yaml.DoubleQuotedStyle}
+		}
+		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		if ping.Style == yaml.FlowStyle {
+			seq.Style = yaml.FlowStyle
+		}
+		for _, t := range list {
+			if t.Name == "" && t.Layer == "" && t.Via == "" {
+				seq.Content = append(seq.Content, str(t.Addr))
+				continue
+			}
+			m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
+			for _, kv := range [][2]string{{"addr", t.Addr}, {"name", t.Name}, {"layer", t.Layer}, {"via", t.Via}} {
+				if kv[1] != "" {
+					m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: kv[0]}, str(kv[1]))
+				}
+			}
+			seq.Content = append(seq.Content, m)
+		}
+		if v := mapValue(ping, "targets"); v != nil {
+			*v = *seq
+		} else {
+			ping.Content = append(ping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "targets"}, seq)
+		}
+		return nil
+	})
+}
+
 // editConfigFile reads the YAML file at path (or starts an empty one),
 // lets edit change its top-level map, checks the result is a valid config
 // and writes it atomically. Comments and other keys stay.

@@ -502,9 +502,13 @@ Raspberry Pi) inside the network to watch, with `deploy/examples/network-watch.y
 `via` names the target a `lan` device hangs behind (TV via access point), so one
 dead access point is not reported as many dead devices.
 
-**First start.** With no targets saved, fbmon saves the gateway (`router`), the first
-public traceroute hop (`isp`) and `1.1.1.1`, `8.8.8.8` (`internet`), like the disks
-watch list (ADR 005). Neighbour-table devices are suggestions only: phones and
+**First start.** With `discover: true` (the network watch config) and no targets
+saved, fbmon saves the gateway (`router`), the first public traceroute hop (`isp`) and
+`1.1.1.1`, `8.8.8.8` (`internet`), like the disks watch list (ADR 005). The route and
+neighbours come from `/host/proc/1/net/{route,arp}` (the host's namespace), only on the
+default route's interface (not Docker bridges). As built (M10 step 1): the Network page
+runs the traceroute on "Find ISP hop" (`POST /api/network/discover`); `GET
+/api/network` lists targets with their newest round, and suggestions. Neighbour-table devices are suggestions only: phones and
 laptops sleep and drop pings, so pick always-on devices.
 
 **Network page.** Like the Disks page: target, name, layer, via, watched, current
@@ -783,8 +787,9 @@ modules:
   fsync-probe:   { enabled: true,  light: 30s, detailed: 5s, dir: /probe, count: 5 }
   net-latency:   { enabled: true,  interface: auto, ports: [3050, 8100], stall_ms: 1000, client_gap_ms: 5000 }
   tcp-stats:     { enabled: true,  light: 30s, detailed: 5s, ports: [3050, 8100], rtt_ms: 50 }
-  ping:          { enabled: true,  light: 30s, detailed: 5s, targets: [], auto_clients: true, count: 3, max_targets: 64 }
-  # targets: "10.0.0.5" or { addr: 192.168.1.1, name: router, layer: router, via: "" } (ADR 007)
+  ping:          { enabled: true,  light: 30s, detailed: 5s, targets: [], auto_clients: true, count: 3, max_targets: 64, discover: false }
+  # targets: "10.0.0.5" or { addr: 192.168.1.1, name: router, layer: router, via: "" } (ADR 007);
+  # edited on the Network page. discover: true fills an empty list at the first start.
   net-path:      { enabled: false, light: 10s, detailed: 5s, trace_every: 10m, connect: ["1.1.1.1:443", "www.google.com:443"], dns: { names: [example.com, cloudflare.com], servers: [gateway, 1.1.1.1] } }
   fb-header:     { enabled: true,  light: 30s, detailed: 5s }
   fb-mon:        { enabled: true,  light: 30s, detailed: 5s, sql_max_len: 2000 }
@@ -1109,7 +1114,7 @@ storage:
   raw_retention_days: 7          # 3 on an SD card
 modules:
   host:      { enabled: true }
-  ping:      { enabled: true, light: 2s, detailed: 1s, count: 1, auto_clients: false }
+  ping:      { enabled: true, light: 2s, detailed: 1s, count: 1, auto_clients: false, discover: true }
   net-path:  { enabled: true }
   # every other module: enabled: false
 ```

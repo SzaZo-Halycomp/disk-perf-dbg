@@ -1,7 +1,9 @@
 // Package ping is the ping module (SPEC §5.3): ICMP echo to the configured
 // targets and to the client addresses the other modules report on the bus
 // ("clients.seen" from tcp-stats and fb-mon), every interval: RTT and loss
-// per target.
+// per target. Configured targets come from the live list the Network page
+// edits (ADR 007); with discover on, the first start fills an empty list
+// with the router, the ISP hop and public targets.
 package ping
 
 import (
@@ -17,12 +19,15 @@ import (
 	"golang.org/x/net/icmp"
 
 	"fbmon/internal/core"
+	"fbmon/internal/netdisc"
 	"fbmon/internal/store"
 )
 
 // Module is the ping module.
 type Module struct {
-	targets     []string // configured: addresses or host names
+	targets     *core.NetTargets // configured, live (Network page)
+	discover    bool             // fill an empty list at the first start (network watch)
+	proc        string           // the host's /proc, for the default route
 	autoClients bool
 	count       int
 	maxTargets  int
@@ -32,6 +37,8 @@ type Module struct {
 	privileged bool
 	unsub      func()
 	done       chan struct{}
+	stopDisc   context.CancelFunc
+	discDone   chan struct{}
 
 	mu      sync.Mutex
 	clients map[string]seenSet // per publishing module: its latest client list
@@ -41,7 +48,9 @@ type Module struct {
 func New(cfg *core.Config) *Module {
 	mc, _ := cfg.Module("ping")
 	return &Module{
-		targets:     mc.Strings("targets"),
+		targets:     cfg.Targets,
+		discover:    mc.Bool("discover", false),
+		proc:        cfg.Host.Proc,
 		autoClients: mc.Bool("auto_clients", true),
 		count:       max(1, mc.Int("count", 3)),
 		maxTargets:  max(1, mc.Int("max_targets", 64)),
@@ -58,9 +67,9 @@ func (m *Module) Describe() core.ModuleInfo {
 		Title:       "Ping",
 		Description: m.describe(),
 		Metrics: []core.MetricInfo{
-			{Name: "ping.rtt_ms", Unit: "ms", Description: "average RTT per target (label ip)"},
-			{Name: "ping.rtt_max_ms", Unit: "ms", Description: "highest RTT per target (label ip)"},
-			{Name: "ping.loss_pct", Unit: "%", Description: "lost echoes per target (label ip)"},
+			{Name: "ping.rtt_ms", Unit: "ms", Description: "average RTT per target (label ip; target and layer when set)"},
+			{Name: "ping.rtt_max_ms", Unit: "ms", Description: "highest RTT per target (label ip; target and layer when set)"},
+			{Name: "ping.loss_pct", Unit: "%", Description: "lost echoes per target (label ip; target and layer when set)"},
 			{Name: "ping.targets", Description: "targets pinged"},
 			{Name: "ping.worst_loss_pct", Unit: "%"}, {Name: "ping.worst_rtt_ms", Unit: "ms"},
 		},
@@ -71,8 +80,10 @@ func (m *Module) Describe() core.ModuleInfo {
 
 func (m *Module) describe() string {
 	var to []string
-	if len(m.targets) > 0 {
-		to = append(to, fmt.Sprint(m.targets))
+	if n := len(m.targets.List()); n > 0 {
+		to = append(to, fmt.Sprintf("%d configured targets (Network page)", n))
+	} else if m.discover {
+		to = append(to, "the router, ISP hop and public targets found at the first start")
 	}
 	if m.autoClients {
 		to = append(to, "the clients connected now (tcp-stats, fb-mon)")
@@ -85,8 +96,8 @@ func (*Module) Migrations() []string { return nil }
 // Check needs a raw ICMP socket (CAP_NET_RAW) or, failing that, the
 // unprivileged ICMP sockets the kernel allows by net.ipv4.ping_group_range.
 func (m *Module) Check(context.Context) core.PrereqResult {
-	if len(m.targets) == 0 && !m.autoClients {
-		return core.Unavailable("no targets and auto_clients off")
+	if len(m.targets.List()) == 0 && !m.autoClients && !m.discover {
+		return core.Unavailable("no targets, auto_clients and discover off")
 	}
 	if c, err := icmp.ListenPacket("ip4:icmp", "0.0.0.0"); err == nil {
 		c.Close()
@@ -103,6 +114,15 @@ func (m *Module) Check(context.Context) core.PrereqResult {
 
 func (m *Module) Start(_ context.Context, env core.ModuleEnv) error {
 	m.env = env
+	if m.discover && len(m.targets.List()) == 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		m.stopDisc, m.discDone = cancel, make(chan struct{})
+		go func() {
+			defer close(m.discDone)
+			defer cancel()
+			m.discoverFirst(ctx)
+		}()
+	}
 	if !m.autoClients {
 		return nil
 	}
@@ -118,12 +138,37 @@ func (m *Module) Start(_ context.Context, env core.ModuleEnv) error {
 }
 
 func (m *Module) Stop(context.Context) error {
+	if m.stopDisc != nil {
+		m.stopDisc()
+		<-m.discDone
+		m.stopDisc = nil
+	}
 	if m.unsub != nil {
 		m.unsub()
 		<-m.done
 		m.unsub = nil
 	}
 	return nil
+}
+
+// discoverFirst saves the router, the ISP hop and the public targets when
+// no target was saved yet (network watch, ADR 007). The traceroute takes a
+// few seconds, so it runs beside the first rounds.
+func (m *Module) discoverFirst(ctx context.Context) {
+	f := netdisc.Discover(ctx, m.proc)
+	if f.RouteErr != "" {
+		m.env.Logger.Warn("ping discover: no router", "err", f.RouteErr)
+	}
+	if f.TraceErr != "" {
+		m.env.Logger.Warn("ping discover: no ISP hop", "err", f.TraceErr)
+	}
+	saved, err := m.targets.SaveFirst(f.Targets)
+	switch {
+	case err != nil:
+		m.env.Logger.Error("ping discover: cannot save targets", "err", err)
+	case saved:
+		m.env.Logger.Info("ping discover: targets saved", "targets", len(f.Targets))
+	}
 }
 
 // seenSet is one module's latest list of connected clients.
@@ -152,11 +197,11 @@ func (m *Module) seen(ev core.Event) {
 // Targets returns what to ping now: the configured targets first, then the
 // clients currently connected by any publisher's latest list (a list older
 // than the TTL, from a module that stopped, is dropped), up to maxTargets.
-func (m *Module) Targets(now time.Time) []string {
-	out := append([]string(nil), m.targets...)
+func (m *Module) Targets(now time.Time) []core.NetTarget {
+	out := m.targets.List()
 	have := map[string]bool{}
 	for _, t := range out {
-		have[t] = true
+		have[t.Addr] = true
 	}
 	var cl []string
 	m.mu.Lock()
@@ -174,7 +219,9 @@ func (m *Module) Targets(now time.Time) []string {
 	}
 	m.mu.Unlock()
 	sort.Strings(cl)
-	out = append(out, cl...)
+	for _, ip := range cl {
+		out = append(out, core.NetTarget{Addr: ip})
+	}
 	if len(out) > m.maxTargets {
 		out = out[:m.maxTargets]
 	}
@@ -241,7 +288,7 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			results[i] = m.pingOne(ctx, t)
+			results[i] = m.pingOne(ctx, t.Addr)
 		}()
 	}
 	wg.Wait()
@@ -256,12 +303,15 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	}
 	var worstLoss, worstRtt float64
 	var failed []string
-	for _, r := range results {
+	for i, r := range results {
 		if r.Err != nil {
 			failed = append(failed, r.Target+": "+r.Err.Error())
 			continue
 		}
 		l := map[string]string{"ip": r.Target}
+		if t := targets[i]; t.Name != "" || t.Layer != "" {
+			l["target"], l["layer"] = t.Label(), t.Layer
+		}
 		pt("ping.loss_pct", "%", r.LossPct, l)
 		if r.Recv > 0 {
 			pt("ping.rtt_ms", "ms", r.AvgMs, l)
