@@ -25,12 +25,16 @@ docker:
 host:
   proc: /host/proc
   sys: /host/sys
+disks:                 # ADR 005: disks by stable ID; edit on the Disks page
+  dev_dir: /host/dev   # the host's /dev, read-only
+  # watch:             # saved at the first start: every disk found
+  #   - { id: ata-ST8000VX0022-2EJ112_ZA19XXXX, name: "db pool 1" }
 modules:
   host:          { enabled: true,  light: 30s, detailed: 5s }
   disks:         { enabled: true,  light: 30s, detailed: 2s, include: "^(sd|nvme|zd)" }
   cgroup:        { enabled: true,  light: 60s, detailed: 5s }   # containers: [names] (default: all running)
   zfs:           { enabled: true,  light: 30s, detailed: 5s }   # slow_txg_ms: 2000 (log threshold)
-  smart:         { enabled: true,  light: 1h,  detailed: 1h }   # devices: [sda, …] (default: all)
+  smart:         { enabled: true,  light: 1h,  detailed: 1h }   # which disks: the Disks page (disks.watch)
   # url (or the variable named by url_env, default TRUENAS_URL); key from api_key_env.
   # TLS is verified unless the URL is localhost (TrueNAS's own self-signed
   # certificate) or tls_verify: false.

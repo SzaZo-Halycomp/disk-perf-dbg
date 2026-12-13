@@ -83,8 +83,8 @@ code { font-size: 12px; }
 {{if .R.System.DBSizeMB}}<tr><td>database size</td><td>{{num .R.System.DBSizeMB}} MiB</td></tr>{{end}}
 </table>
 {{if .R.System.Disks}}
-<table><tr><th>Device</th><th>Model</th><th>Type</th><th class="n">Size</th></tr>
-{{range .R.System.Disks}}<tr><td>{{.Dev}}</td><td>{{.Model}}</td><td>{{if .Rotational}}HDD{{else}}SSD{{end}}</td><td class="n">{{num .SizeGB}} GB</td></tr>{{end}}
+<table><tr><th>Disk</th><th>Device</th><th>Model</th><th>Type</th><th class="n">Size</th></tr>
+{{range .R.System.Disks}}<tr><td>{{.Name}}</td><td>{{.Dev}}</td><td>{{.Model}}</td><td>{{if .Rotational}}HDD{{else}}SSD{{end}}</td><td class="n">{{num .SizeGB}} GB</td></tr>{{end}}
 </table>{{end}}
 
 {{range .R.Charts}}<h3>{{.Title}}</h3>{{svg .}}{{end}}
@@ -124,7 +124,7 @@ code { font-size: 12px; }
 <tr><td>fsync-probe p95</td><td>{{stat .R.Fsync "ms"}}; {{.R.FsyncSlow}} slow single fsyncs</td></tr>
 <tr><td>PSI io full</td><td>{{stat .R.PSIIO "%"}}</td></tr>
 </table>
-{{if .R.Disks}}<table><tr><th>Device</th><th class="n">w_await p95 / max</th><th class="n">r_await p95</th><th class="n">f_await max</th><th class="n">util p95 / max</th><th class="n">w/s avg</th><th class="n">aqu-sz max</th></tr>
+{{if .R.Disks}}<table><tr><th>Disk</th><th class="n">w_await p95 / max</th><th class="n">r_await p95</th><th class="n">f_await max</th><th class="n">util p95 / max</th><th class="n">w/s avg</th><th class="n">aqu-sz max</th></tr>
 {{range .R.Disks}}<tr><td>{{.Dev}}</td><td class="n">{{val .WAwait.P95 "ms"}} / {{val .WAwait.Max "ms"}}</td><td class="n">{{val .RAwait.P95 "ms"}}</td><td class="n">{{val .FAwait.Max "ms"}}</td><td class="n">{{val .Util.P95 "%"}} / {{val .Util.Max "%"}}</td><td class="n">{{num .WPerS.Avg}}</td><td class="n">{{num .QueueSz.Max}}</td></tr>{{end}}
 </table>{{end}}
 <p class="muted">ZFS: not part of this fbmon build yet (M8).</p>
@@ -160,8 +160,8 @@ code { font-size: 12px; }
 {{range .Pools}}<tr><td>{{.Pool}}</td><td class="n">{{.Txgs}}</td><td class="n">{{val .SyncP95Ms "ms"}}</td><td class="n">{{val .SyncMaxMs "ms"}}</td><td class="n">{{.SlowTxgs}}</td><td class="n">{{val .DirtyMaxMB "MiB"}}</td></tr>{{end}}
 </table>{{end}}
 {{if .Devices}}<h3>Pool devices (zpool status)</h3>
-<table><tr><th>Pool</th><th>Device</th><th>State</th><th class="n">read err.</th><th class="n">write err.</th><th class="n">checksum err.</th><th class="n">slow I/Os</th><th class="n">new in range</th></tr>
-{{range .Devices}}<tr><td>{{.Pool}}</td><td>{{.Vdev}}</td><td>{{if ne .State "ONLINE"}}<strong>{{.State}}</strong>{{else}}{{.State}}{{end}}</td><td class="n">{{.Read}}</td><td class="n">{{.Write}}</td><td class="n">{{if .Checksum}}<strong>{{.Checksum}}</strong>{{else}}0{{end}}</td><td class="n">{{.SlowIOs}}</td><td class="n">{{.NewErrs}}</td></tr>{{end}}
+<table><tr><th>Pool</th><th>Device</th><th>Disk</th><th>State</th><th class="n">read err.</th><th class="n">write err.</th><th class="n">checksum err.</th><th class="n">slow I/Os</th><th class="n">new in range</th></tr>
+{{range .Devices}}<tr><td>{{.Pool}}</td><td>{{.Vdev}}</td><td>{{.Disk}}</td><td>{{if ne .State "ONLINE"}}<strong>{{.State}}</strong>{{else}}{{.State}}{{end}}</td><td class="n">{{.Read}}</td><td class="n">{{.Write}}</td><td class="n">{{if .Checksum}}<strong>{{.Checksum}}</strong>{{else}}0{{end}}</td><td class="n">{{.SlowIOs}}</td><td class="n">{{.NewErrs}}</td></tr>{{end}}
 </table>{{end}}
 {{if .ARCSizeMB.N}}<p>ZFS ARC: size {{stat .ARCSizeMB "MiB"}}; hit ratio {{stat .ARCHitPct "%"}}.</p>{{end}}
 {{if .SMART}}<h3>SMART</h3>

@@ -204,7 +204,19 @@ func TestCollectHealth(t *testing.T) {
 	proc := t.TempDir()
 	modtest.CopyDir(t, fixtures, proc)
 	kz := filepath.Join(proc, "spl/kstat/zfs")
-	cfg := modtest.Config(t, "host: { proc: "+proc+" }\n")
+	// sdd is a watched disk named "db disk"; sdf is on the host but not watched
+	sys, dev := t.TempDir(), t.TempDir()
+	for name, id := range map[string]string{"sdd": "ata-ST8000VX0022-2EJ112_SERIAL10", "sdf": "ata-ST8000VX0022-2EJ112_SERIAL4"} {
+		modtest.WriteFile(t, sys, "block/"+name+"/size", "100\n")
+		if err := os.MkdirAll(filepath.Join(dev, "disk/by-id"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../../"+name, filepath.Join(dev, "disk/by-id", id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := modtest.Config(t, "host: { proc: "+proc+", sys: "+sys+" }\ndisks:\n  dev_dir: "+dev+
+		"\n  watch:\n    - { id: ata-ST8000VX0022-2EJ112_SERIAL10, name: db disk }\n")
 	m := New(cfg)
 	m.rawNow = func() (uint64, error) { return 1e12, nil }
 	status, err := os.ReadFile(fixtures + "/zpool_status_backuppool.json")
@@ -232,6 +244,12 @@ func TestCollectHealth(t *testing.T) {
 	}
 	if n := count(`SELECT COUNT(*) FROM zfs_vdev`); n != 5 {
 		t.Errorf("%d device rows on the first read, want all 5", n)
+	}
+	var disks string
+	_ = env.Store.DB().QueryRow(`SELECT GROUP_CONCAT(vdev || '=' || COALESCE(disk, '-')) FROM (SELECT vdev, disk FROM zfs_vdev
+		WHERE vdev IN ('sdd', 'sdf') ORDER BY vdev)`).Scan(&disks)
+	if disks != "sdd=db disk,sdf=-" {
+		t.Errorf("vdev disks %q", disks)
 	}
 	lbl := `{"pool":"backuppool"}`
 	if v := modtest.Latest(t, env.Store, "zfs.pool_errors")[lbl]; v != 4 {

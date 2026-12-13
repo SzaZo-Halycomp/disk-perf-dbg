@@ -1,6 +1,9 @@
 // Package disks computes per-device I/O statistics like `iostat -x` (SPEC
 // §5.2 disks) from deltas of <proc>/diskstats, including flushes (kernel
-// 5.5+), and records model/rotational/size from <sys>/block.
+// 5.5+), and records model/rotational/size from <sys>/block. Whole disks
+// (sd*, nvme*) are read only when watched (ADR 005) and are labelled by
+// their name (label disk), which follows the disk when its sdX changes;
+// other devices that match include (zvols, md, dm) keep label dev.
 package disks
 
 import (
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"fbmon/internal/core"
+	"fbmon/internal/hostdisk"
 	"fbmon/internal/store"
 )
 
@@ -23,19 +27,23 @@ const sectorBytes = 512 // diskstats always counts 512-byte sectors
 // Module is the disks module.
 type Module struct {
 	proc, sys string
+	devDir    string
+	watch     *core.DiskWatch
 	include   *regexp.Regexp
 	includeRE string
 	env       core.ModuleEnv
 
-	prev   map[string]counters
-	prevAt time.Time
-	info   map[string]deviceInfo // last recorded, to write disk_info only on change
+	prev    map[string]counters   // by key: "id:"+disk ID for a watched disk, else the device name
+	prevAt  time.Time
+	info    map[string]deviceInfo // by key; last recorded, to write disk_info only on change
+	scanErr string
 }
 
 // New returns the disks module for the paths and filter in cfg.
 func New(cfg *core.Config) *Module {
 	mc, _ := cfg.Module("disks")
-	return &Module{proc: cfg.Host.Proc, sys: cfg.Host.Sys, includeRE: mc.String("include", "^(sd|nvme|zd)")}
+	return &Module{proc: cfg.Host.Proc, sys: cfg.Host.Sys, devDir: cfg.Disks.DevDir, watch: cfg.Watch,
+		includeRE: mc.String("include", "^(sd|nvme|zd)")}
 }
 
 func (*Module) Name() string  { return "disks" }
@@ -45,7 +53,9 @@ var eventTables = []store.EventTable{{
 	ID: "disks", Title: "Disks", Table: "disk_info", TSCol: "ts",
 	Columns: []store.EventColumn{
 		{Name: "ts", Title: "Seen", Type: "time"},
+		{Name: "name", Title: "Disk", Type: "text"},
 		{Name: "dev", Title: "Device", Type: "text"},
+		{Name: "disk_id", Title: "ID", Type: "text"},
 		{Name: "model", Title: "Model", Type: "text"},
 		{Name: "rotational", Title: "Rotational", Type: "number"},
 		{Name: "size_gb", Title: "Size (GB)", Type: "number"},
@@ -54,10 +64,11 @@ var eventTables = []store.EventTable{{
 }}
 
 func (*Module) Describe() core.ModuleInfo {
-	lbl := "label dev"
+	lbl := "label disk (watched disks, by name) or dev (zvols, md, dm)"
 	return core.ModuleInfo{
 		Title:       "Disks",
-		Description: "Per-device r/s, w/s, kB/s, await, flushes (f/s, f_await), queue size and %util, as iostat -x computes them.",
+		Description: "Per-device r/s, w/s, kB/s, await, flushes (f/s, f_await), queue size and %util, as iostat -x computes them; " +
+			"of the watched disks (Disks page) and of zvols.",
 		Metrics: []core.MetricInfo{
 			{Name: "disk.r_s", Unit: "/s", Description: lbl}, {Name: "disk.w_s", Unit: "/s", Description: lbl},
 			{Name: "disk.rkb_s", Unit: "kB/s", Description: lbl}, {Name: "disk.wkb_s", Unit: "kB/s", Description: lbl},
@@ -78,6 +89,8 @@ func (*Module) Migrations() []string {
 		`CREATE TABLE disk_info (ts INTEGER NOT NULL, dev TEXT NOT NULL, model TEXT,
 			rotational INTEGER, size_gb REAL, run_id INTEGER, incident_id INTEGER)`,
 		`CREATE INDEX disk_info_ts ON disk_info(ts)`,
+		`ALTER TABLE disk_info ADD COLUMN disk_id TEXT`,
+		`ALTER TABLE disk_info ADD COLUMN name TEXT`,
 	}
 }
 
@@ -112,10 +125,29 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	if err != nil {
 		return err
 	}
+	watching, err := hostdisk.Watching(m.watch, m.sys, hostdisk.DevDir(m.devDir))
+	if err != nil && err.Error() != m.scanErr {
+		m.env.Logger.Warn("cannot save the disk watch list", "err", err)
+	}
+	m.scanErr = ""
+	if err != nil {
+		m.scanErr = err.Error()
+	}
 	cur := make(map[string]counters)
+	labels := map[string]map[string]string{}
+	devs := map[string]string{} // key → device name now
 	for name, c := range all {
+		if hostdisk.DiskName.MatchString(name) {
+			if w, ok := watching[name]; ok {
+				key := "id:" + w.ID
+				cur[key], devs[key] = c, name
+				labels[key] = map[string]string{"disk": w.Name}
+			}
+			continue
+		}
 		if m.include.MatchString(name) && m.wholeDisk(name) {
-			cur[name] = c
+			cur[name], devs[name] = c, name
+			labels[name] = map[string]string{"dev": name}
 		}
 	}
 
@@ -123,17 +155,17 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	var pts []store.Point
 	if m.prev != nil {
 		dtMs := float64(now.Sub(m.prevAt).Microseconds()) / 1000
-		for name, c := range cur {
-			p, ok := m.prev[name]
+		for key, c := range cur {
+			p, ok := m.prev[key]
 			if !ok || dtMs <= 0 {
 				continue
 			}
 			s, ok := compute(p, c, dtMs)
 			if !ok {
-				m.env.Logger.Info("diskstats counters went back (device reset?), interval skipped", "dev", name)
+				m.env.Logger.Info("diskstats counters went back (device reset or moved?), interval skipped", "dev", devs[key])
 				continue
 			}
-			lbl := map[string]string{"dev": name}
+			lbl := labels[key]
 			add := func(n, unit string, v float64) {
 				pts = append(pts, store.Point{Module: "disks", Name: n, Unit: unit, Labels: lbl, TS: ts, Value: v})
 			}
@@ -159,7 +191,7 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	}
 	m.prev, m.prevAt = cur, now
 
-	changed := m.changedInfo(cur)
+	changed := m.changedInfo(devs, watching)
 	var runID any
 	if len(changed) > 0 {
 		if id := m.env.Store.ActiveRunID(ctx); id != 0 {
@@ -174,8 +206,8 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 		}
 		for _, d := range changed {
 			if _, err := b.Tx().ExecContext(ctx,
-				"INSERT INTO disk_info(ts, dev, model, rotational, size_gb, run_id) VALUES (?, ?, ?, ?, ?, ?)",
-				ts, d.dev, d.model, d.rotational, d.sizeGB, runID); err != nil {
+				"INSERT INTO disk_info(ts, dev, model, rotational, size_gb, run_id, disk_id, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+				ts, d.dev, d.model, d.rotational, d.sizeGB, runID, nullable(d.id), nullable(d.name)); err != nil {
 				return err
 			}
 		}
@@ -185,9 +217,16 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 		return err
 	}
 	for _, d := range changed {
-		m.info[d.dev] = d
+		m.info[d.key] = d
 	}
 	return nil
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // wholeDisk keeps whole devices and drops partitions: with /sys/block, a
@@ -301,19 +340,28 @@ func readDiskstats(path string) (map[string]counters, error) {
 // ---- device info -------------------------------------------------------------
 
 type deviceInfo struct {
+	key        string
+	id, name   string // a watched disk's ID and name
 	dev        string
 	model      string
 	rotational int
 	sizeGB     float64
 }
 
-// changedInfo returns the info of devices that are new or changed since
-// last recorded.
-func (m *Module) changedInfo(cur map[string]counters) []deviceInfo {
+// changedInfo returns the info of devices that are new or changed (also a
+// new sdX, or a new name) since last recorded.
+func (m *Module) changedInfo(devs map[string]string, watching map[string]hostdisk.Watched) []deviceInfo {
 	var out []deviceInfo
-	for name := range cur {
-		d := m.readInfo(name)
-		if old, ok := m.info[name]; !ok || old != d {
+	for key, dev := range devs {
+		d := m.readInfo(dev)
+		d.key = key
+		if w, ok := watching[dev]; ok && strings.HasPrefix(key, "id:") {
+			d.id, d.name = w.ID, w.Name
+			if w.Disk.Model != "" {
+				d.model = w.Disk.Model
+			}
+		}
+		if old, ok := m.info[key]; !ok || old != d {
 			out = append(out, d)
 		}
 	}

@@ -228,16 +228,27 @@ Pool latency from `zpool iostat` is not built.
 **smart** — hourly `smartctl -j -A -i` per disk: model, SMR flag (from model family /
 zoned device), temperature, Power_On_Hours, **Load_Cycle_Count delta per hour**,
 reallocated/pending sectors, CRC errors, APM level (`hdparm -B` if available).
-Prereq: smartctl + device access (privileged or `/dev/sd*` + SYS_RAWIO).
+Prereq: smartctl + device access (the host's `/dev` read-only at `/host/dev`, a
+`b *:* r` device cgroup rule and SYS_RAWIO; or privileged).
 Events: snapshot rows + alerts (new reallocated, load cycles > 20/h).
-As built (M8): `smartctl -j -i -A -g apm -n standby` per disk of `/sys/block`
-(sd*, nvme*n*) that has a device node, or `modules.smart.devices`. A disk in standby
-is not woken (state `standby`). Read-only device access (`/dev/sda:/dev/sda:r`) plus
-SYS_RAWIO is enough. SMR: a zoned device, "SMR" in smartctl's drive database family,
+As built (M8, ADR 005): `smartctl -j -d sat|scsi|nvme -i -A -g apm -n standby` per
+watched disk (`disks.watch`), on its current node under `/host/dev`. A disk in standby
+is not woken (state `standby`). The load-cycle rate is kept per disk ID. SMR: a zoned device, "SMR" in smartctl's drive database family,
 or a known drive-managed SMR model (WD EFAX/EZAZ/SPZX/NPZZ, Seagate DM004–DM008,
 Archive, 2.5" LM, Toshiba P300 4/6 TB, DT02, MQ04, L200). APM from smartctl (no
 hdparm). The load-cycle rate needs 15 min between readings and survives restarts.
-Serial numbers are not stored.
+The disk's stable ID (it holds the serial) is stored locally but never exported in a
+report ZIP; default disk names show the serial's last 4 characters.
+
+**Disks by ID (ADR 005).** Disks are watched by a stable ID, the preferred
+`/dev/disk/by-id` name (`ata-<model>_<serial>`, `nvme-…`, then `scsi-`, `wwn-`,
+`usb-`), never by sdX. `disks.watch` in `fbmon.yaml` lists `{id, name}`; the first
+start saves every disk found, later disks wait on the **Disks** page until ticked
+(`GET/PUT /api/disks`). The disks and smart modules read only watched disks, label
+their metrics `disk=<name>`, and follow a disk when its sdX changes; zvols and other
+devices keep `dev=`. A watched disk that is gone is "missing" (no error, the container
+still starts: no per-disk `devices:` entries). ZFS device rows carry the disk name
+(from zpool's `devid`). `disk_info` records each disk's ID, name and current sdX.
 
 **truenas-jobs** — running/finished jobs: scrub, resilver, snapshot, replication,
 cloud sync, app updates. Source: TrueNAS API (API key in env; websocket JSON-RPC
@@ -689,12 +700,16 @@ docker:
 host:
   proc: /host/proc
   sys: /host/sys
+disks:                 # ADR 005: disks by stable ID; edit on the Disks page
+  dev_dir: /host/dev   # the host's /dev, read-only
+  # watch:             # saved at the first start: every disk found
+  #   - { id: ata-ST8000VX0022-2EJ112_ZA19XXXX, name: "db pool 1" }
 modules:
   host:          { enabled: true,  light: 30s, detailed: 5s }
   disks:         { enabled: true,  light: 30s, detailed: 2s, include: "^(sd|nvme|zd)" }
   cgroup:        { enabled: true,  light: 60s, detailed: 5s }   # containers: [names] (default: all running)
   zfs:           { enabled: true,  light: 30s, detailed: 5s }   # slow_txg_ms: 2000 (log threshold)
-  smart:         { enabled: true,  light: 1h,  detailed: 1h }   # devices: [sda, …] (default: all), smartctl, dev_dir
+  smart:         { enabled: true,  light: 1h,  detailed: 1h }   # smartctl; which disks: disks.watch (ADR 005)
   # url or the variable named by url_env (default TRUENAS_URL); tls_verify defaults to
   # true except for localhost (TrueNAS's own self-signed certificate)
   truenas-jobs:  { enabled: false, light: 60s, detailed: 15s, url: "https://localhost", api_key_env: TRUENAS_API_KEY }
@@ -768,7 +783,7 @@ which modules work with the permissions it grants.
 | `/proc:/host/proc:ro` | host, disks, zfs, tcp-stats fallback | those modules unavailable |
 | `/sys:/host/sys:ro` | disks (device info), cgroup | no device names/models, no cgroup |
 | `docker.sock:ro` | fb-locks, fb-log (exec), firebird.conf watch, cgroup names, tcp-stats PID lookup, net-latency `interface: auto` | those modules unavailable; net-latency needs an explicit interface |
-| `cap SYS_RAWIO` + `devices` (or `privileged`) | smart | smart unavailable |
+| `/dev:/host/dev:ro` + `device_cgroup_rules: ["b *:* r"]` + `cap SYS_RAWIO` (or `privileged`) | smart, disk IDs (ADR 005) | smart unavailable; disks named by sdX (`dev-<sdX>` IDs) |
 | `devices: /dev/zfs` (read-write: libzfs opens it so) | zfs pool health (`zpool status`), rule R12 | no per-device errors or scrub results; txgs, ARC and throttle still work |
 | `/probe` (rw, same dataset as the DB) | fsync-probe | fsync-probe unavailable |
 | `TRUENAS_API_KEY` | truenas-jobs | truenas-jobs unavailable |
@@ -786,14 +801,11 @@ services:
     network_mode: host
     pid: host
     cap_add: [NET_RAW, NET_ADMIN, SYS_ADMIN, SYS_RAWIO]
-    devices:                          # for smart: every disk (names as in /sys/block), read-only
-      - /dev/sda:/dev/sda:r
-      - /dev/sdb:/dev/sdb:r
-      - /dev/sdc:/dev/sdc:r
-      - /dev/sdd:/dev/sdd:r
-      - /dev/nvme0n1:/dev/nvme0n1:r
-      - /dev/nvme1n1:/dev/nvme1n1:r
-    # privileged: true                # simpler alternative to cap_add + devices
+    device_cgroup_rules:              # disks and smart: read any block device (ADR 005), no write
+      - "b *:* r"
+    devices:
+      - /dev/zfs:/dev/zfs               # for zfs pool health: fbmon only runs `zpool status` (ADR 004)
+    # privileged: true                # simpler alternative to cap_add + device rules
     environment:
       TZ: Europe/Budapest
       FB_PASSWORD: masterkey
@@ -803,6 +815,7 @@ services:
       - /mnt/<pool>/fbmon/data:/data
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+      - /dev:/host/dev:ro             # the disks by ID (/dev/disk/by-id); a disk added or removed needs no change here
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /mnt/.ix-apps/app_mounts/firebird-504/data:/probe   # SAME dataset as the Firebird DB
     restart: unless-stopped
@@ -1020,6 +1033,7 @@ docker load < /mnt/<pool>/fbmon/fbmon.tar.gz
 - `/host/proc/spl/kstat/zfs/*/txgs` availability and format on current TrueNAS.
   Checked on OpenZFS 2.3 (Debian 13): columns found by name; `birth` is
   `CLOCK_MONOTONIC_RAW` ns. Still to see on TrueNAS.
-- smartctl access from the container without `privileged`: works with SYS_RAWIO and
-  read-only devices (`/dev/sdX:/dev/sdX:r`), checked on Debian 13; to see on TrueNAS.
+- smartctl access from the container without `privileged`: works with SYS_RAWIO, the
+  host's `/dev` read-only and a `b *:* r` device rule (`-d sat`; smartctl cannot guess
+  the type outside `/dev`), checked on Debian 13; to see on TrueNAS.
 - TrueNAS API: websocket JSON-RPC method names on the installed version.

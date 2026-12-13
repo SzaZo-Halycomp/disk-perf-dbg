@@ -93,6 +93,9 @@ func run() int {
 	mgr.SetPersist(func(module string, enabled bool) error {
 		return core.SetModuleEnabledInFile(*configPath, module, enabled)
 	})
+	cfg.Watch.SetPersist(func(list []core.WatchedDisk) error {
+		return core.SetDiskWatchInFile(*configPath, list)
+	})
 	runs := core.NewRuns(st, mgr.Scheduler(), bus, core.SystemClock, log, cfg.Incidents.MarkKeyword)
 	// Resume before the modules start, so their first cycle already uses
 	// the run's profile.
@@ -123,6 +126,7 @@ func run() int {
 		Incidents: detector,
 		Reports:   reports,
 		Firebird:  fb,
+		Disks:     &web.DisksDeps{Watch: cfg.Watch, Sys: cfg.Host.Sys, DevDir: cfg.Disks.DevDir},
 		Clock:     core.SystemClock,
 		Log:       log,
 		Static:    webfiles.Files,

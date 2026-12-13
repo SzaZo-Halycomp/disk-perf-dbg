@@ -1,4 +1,5 @@
-// Package smart reads every disk's SMART data with smartctl (SPEC §5.2):
+// Package smart reads the watched disks' SMART data with smartctl (SPEC §5.2,
+// ADR 005: disks by stable ID, through the host's /dev mounted read-only):
 // model, SMR flag, temperature, power-on hours, load cycles (and their rate
 // per hour), reallocated and pending sectors, CRC errors and the APM level.
 // A disk in standby is left asleep (smartctl -n standby). smartctl only
@@ -13,13 +14,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"fbmon/internal/core"
+	"fbmon/internal/hostdisk"
 	"fbmon/internal/store"
 )
 
@@ -32,17 +33,16 @@ const minRateHours = 0.25
 
 const runTimeout = 30 * time.Second
 
-var diskName = regexp.MustCompile(`^(sd[a-z]+|nvme\d+n\d+)$`)
-
 // Module is the smart module.
 type Module struct {
 	sys, dev  string
-	devices   []string // configured; empty = every whole disk in /sys/block
+	watch     *core.DiskWatch
 	smartctl  string
-	run       func(ctx context.Context, path string) ([]byte, error) // tests replace it
+	run       func(ctx context.Context, path, kind string) ([]byte, error) // tests replace it
 	env       core.ModuleEnv
-	prev      map[string]prevSnap
-	lastAlert map[string]string
+	prev      map[string]prevSnap // by disk ID
+	lastAlert map[string]string   // by disk ID
+	kind      map[string]string   // by disk ID: the smartctl -d type that worked
 }
 
 type prevSnap struct {
@@ -53,7 +53,7 @@ type prevSnap struct {
 // New returns the smart module.
 func New(cfg *core.Config) *Module {
 	mc, _ := cfg.Module("smart")
-	m := &Module{sys: cfg.Host.Sys, dev: mc.String("dev_dir", "/dev"), devices: mc.Strings("devices"),
+	m := &Module{sys: cfg.Host.Sys, dev: mc.String("dev_dir", cfg.Disks.DevDir), watch: cfg.Watch,
 		smartctl: mc.String("smartctl", "smartctl")}
 	m.run = m.runSmartctl
 	return m
@@ -66,6 +66,7 @@ var eventTables = []store.EventTable{{
 	ID: "smart", Title: "SMART", Table: "smart_snapshot", TSCol: "ts",
 	Columns: []store.EventColumn{
 		{Name: "ts", Title: "Read", Type: "time"},
+		{Name: "name", Title: "Disk", Type: "text"},
 		{Name: "dev", Title: "Device", Type: "text"},
 		{Name: "state", Title: "State", Type: "text"},
 		{Name: "model", Title: "Model", Type: "text"},
@@ -87,7 +88,7 @@ var eventTables = []store.EventTable{{
 }}
 
 func (*Module) Describe() core.ModuleInfo {
-	const lbl = "label dev"
+	const lbl = "label disk (the watched disk's name)"
 	return core.ModuleInfo{
 		Title: "SMART",
 		Description: "smartctl -i -A per disk (hourly): model, SMR detection, temperature, power-on hours, " +
@@ -111,6 +112,8 @@ func (*Module) Migrations() []string {
 			load_cycles_h REAL, realloc INTEGER, pending INTEGER, crc INTEGER, apm TEXT, alert TEXT, message TEXT,
 			run_id INTEGER, incident_id INTEGER)`,
 		`CREATE INDEX smart_snapshot_ts ON smart_snapshot(ts)`,
+		`ALTER TABLE smart_snapshot ADD COLUMN disk_id TEXT`,
+		`ALTER TABLE smart_snapshot ADD COLUMN name TEXT`,
 	}
 }
 
@@ -118,43 +121,22 @@ func (m *Module) Check(context.Context) core.PrereqResult {
 	if _, err := exec.LookPath(m.smartctl); err != nil {
 		return core.Unavailable(fmt.Sprintf("smartctl not found (%v)", err))
 	}
-	if len(m.disks()) == 0 {
-		return core.Unavailable(fmt.Sprintf("no disk devices in %s: give the container the disks (devices:) and cap SYS_RAWIO", m.dev))
+	if len(hostdisk.Scan(m.sys, hostdisk.DevDir(m.dev))) == 0 {
+		return core.Unavailable(fmt.Sprintf("no disks in %s/block", m.sys))
 	}
 	return core.Available()
-}
-
-// disks returns the device names to read: the configured ones, or every
-// whole disk in /sys/block; only those with a device node in m.dev.
-func (m *Module) disks() []string {
-	names := m.devices
-	if len(names) == 0 {
-		ents, _ := os.ReadDir(filepath.Join(m.sys, "block"))
-		for _, e := range ents {
-			if diskName.MatchString(e.Name()) {
-				names = append(names, e.Name())
-			}
-		}
-	}
-	var out []string
-	for _, n := range names {
-		n = strings.TrimPrefix(n, "/dev/")
-		if _, err := os.Stat(filepath.Join(m.dev, n)); err == nil {
-			out = append(out, n)
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 func (m *Module) Start(ctx context.Context, env core.ModuleEnv) error {
 	m.env = env
 	m.prev = map[string]prevSnap{}
 	m.lastAlert = map[string]string{}
+	m.kind = map[string]string{}
 	// the last snapshot per disk, so the load-cycle rate survives a restart
-	rows, err := env.Store.DB().QueryContext(ctx, `SELECT s.dev, s.ts, COALESCE(s.load_cycles, -1),
-		COALESCE(s.realloc, -1), COALESCE(s.pending, -1) FROM smart_snapshot s
-		WHERE s.state = 'ok' AND s.ts = (SELECT MAX(ts) FROM smart_snapshot WHERE dev = s.dev AND state = 'ok')`)
+	// (by disk ID: an sdX may be another disk after a reboot)
+	rows, err := env.Store.DB().QueryContext(ctx, `SELECT s.disk_id, s.ts, COALESCE(s.load_cycles, -1),
+		COALESCE(s.realloc, -1), COALESCE(s.pending, -1) FROM smart_snapshot s WHERE s.state = 'ok' AND s.disk_id IS NOT NULL
+		AND s.ts = (SELECT MAX(ts) FROM smart_snapshot WHERE disk_id = s.disk_id AND state = 'ok')`)
 	if err != nil {
 		return err
 	}
@@ -172,10 +154,12 @@ func (m *Module) Start(ctx context.Context, env core.ModuleEnv) error {
 
 func (*Module) Stop(context.Context) error { return nil }
 
-func (m *Module) runSmartctl(ctx context.Context, path string) ([]byte, error) {
+// runSmartctl reads one disk. kind is the -d type: smartctl guesses it from
+// a /dev/sdX path only, and the disks are under the host's /dev mount.
+func (m *Module) runSmartctl(ctx context.Context, path, kind string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, m.smartctl, "-j", "-i", "-A", "-g", "apm", "-n", "standby", path).Output()
+	out, err := exec.CommandContext(ctx, m.smartctl, "-j", "-d", kind, "-i", "-A", "-g", "apm", "-n", "standby", path).Output()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && len(out) > 0 {
 		err = nil // smartctl's exit status is a bit mask; the JSON says what happened
@@ -186,16 +170,20 @@ func (m *Module) runSmartctl(ctx context.Context, path string) ([]byte, error) {
 func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	now := m.env.Clock.Now()
 	ts := now.UnixMilli()
+	watching, err := hostdisk.Watching(m.watch, m.sys, hostdisk.DevDir(m.dev))
+	if err != nil {
+		m.env.Logger.Warn("cannot save the disk watch list", "err", err)
+	}
+	devs := make([]string, 0, len(watching))
+	for d := range watching {
+		devs = append(devs, d)
+	}
+	sort.Strings(devs)
 	var snaps []Snapshot
-	for _, d := range m.disks() {
-		out, err := m.run(ctx, filepath.Join(m.dev, d))
-		var s Snapshot
-		if err != nil {
-			s = Snapshot{State: "error", Message: err.Error()}
-		} else {
-			s = Parse(out)
-		}
-		s.Dev = d
+	for _, d := range devs {
+		w := watching[d]
+		s := m.read(ctx, filepath.Join(hostdisk.DevDir(m.dev), d), w)
+		s.Dev, s.ID, s.Name = d, w.ID, w.Name
 		if s.State == "ok" {
 			zoned, _ := os.ReadFile(filepath.Join(m.sys, "block", d, "queue", "zoned"))
 			s.SMR, s.SMRReason = SMR(s.Family, s.Model, string(zoned))
@@ -209,7 +197,7 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	}
 	return m.env.Store.WriteBatch(ctx, func(b *store.Batch) error {
 		for _, s := range snaps {
-			lbl := map[string]string{"dev": s.Dev}
+			lbl := map[string]string{"disk": s.Name}
 			add := func(name, unit string, v float64) error {
 				return b.Point(store.Point{Module: "smart", Name: name, Unit: unit, Labels: lbl, TS: ts, Value: v})
 			}
@@ -227,10 +215,10 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 				}
 			}
 			if _, err := b.Tx().ExecContext(ctx, `INSERT INTO smart_snapshot(ts, dev, state, model, family, smr, smr_reason,
-				rotation, temp, poh, load_cycles, load_cycles_h, realloc, pending, crc, apm, alert, message, run_id)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				rotation, temp, poh, load_cycles, load_cycles_h, realloc, pending, crc, apm, alert, message, run_id, disk_id, name)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				ts, s.Dev, s.State, s.Model, s.Family, s.SMR, s.SMRReason, s.Rotation, s.Temp, s.POH, s.LoadCycles,
-				s.LoadCyclesH, s.Realloc, s.Pending, s.CRC, s.APM, s.Alert, s.Message, runID); err != nil {
+				s.LoadCyclesH, s.Realloc, s.Pending, s.CRC, s.APM, s.Alert, s.Message, runID, s.ID, s.Name); err != nil {
 				return err
 			}
 		}
@@ -238,10 +226,35 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	})
 }
 
+// read runs smartctl with the -d type that worked for the disk before: sat
+// (SATA, also behind most USB bridges) first, else scsi (SAS); nvme for NVMe.
+func (m *Module) read(ctx context.Context, path string, w hostdisk.Watched) Snapshot {
+	kinds := []string{w.Disk.Kind}
+	if k, ok := m.kind[w.ID]; ok {
+		kinds = []string{k}
+	} else if w.Disk.Kind == "sat" {
+		kinds = append(kinds, "scsi")
+	}
+	var s Snapshot
+	for _, k := range kinds {
+		out, err := m.run(ctx, path, k)
+		if err != nil {
+			s = Snapshot{State: "error", Message: err.Error()}
+			continue
+		}
+		s = Parse(out)
+		if s.State != "error" {
+			m.kind[w.ID] = k
+			break
+		}
+	}
+	return s
+}
+
 // rate fills the load cycles per hour and the alert from the previous
-// snapshot of the same disk.
+// snapshot of the same disk (by ID).
 func (m *Module) rate(s *Snapshot, ts int64) {
-	p, ok := m.prev[s.Dev]
+	p, ok := m.prev[s.ID]
 	var alerts []string
 	if ok {
 		h := float64(ts-p.ts) / 3.6e6
@@ -261,11 +274,11 @@ func (m *Module) rate(s *Snapshot, ts int64) {
 	}
 	if len(alerts) > 0 {
 		s.Alert = strings.Join(alerts, "; ")
-		if m.lastAlert[s.Dev] != s.Alert {
-			m.env.Logger.Warn("SMART alert", "dev", s.Dev, "model", s.Model, "alert", s.Alert)
+		if m.lastAlert[s.ID] != s.Alert {
+			m.env.Logger.Warn("SMART alert", "disk", s.Name, "dev", s.Dev, "model", s.Model, "alert", s.Alert)
 		}
 	}
-	m.lastAlert[s.Dev] = s.Alert
+	m.lastAlert[s.ID] = s.Alert
 	if ok && ts-p.ts < int64(minRateHours*3.6e6) {
 		return // keep the older base so frequent reads (incident snapshots) still get a rate
 	}
@@ -279,7 +292,7 @@ func (m *Module) rate(s *Snapshot, ts int64) {
 	if s.Pending != nil {
 		np.p = *s.Pending
 	}
-	m.prev[s.Dev] = np
+	m.prev[s.ID] = np
 }
 
 func i2f(v *int64) *float64 {
@@ -295,6 +308,7 @@ func i2f(v *int64) *float64 {
 // Snapshot is one disk's SMART reading. Nil fields were not reported.
 type Snapshot struct {
 	Dev, State, Message               string // state: ok, standby, error
+	ID, Name                          string // the watched disk
 	Model, Family                     string
 	SMR                               bool
 	SMRReason                         string

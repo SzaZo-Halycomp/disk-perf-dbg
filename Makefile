@@ -93,7 +93,6 @@ test-net: | $(GO_CACHE)
 	 done
 
 # Disks smart reads in the test environment (read-only device access).
-TEST_DISKS ?= $(shell lsblk -dno NAME 2>/dev/null | grep -E '^(sd[a-z]+|nvme[0-9]+n[0-9]+)$$')
 
 test-up: image
 	@mkdir -p $(TEST_DIR)/config $(TEST_DIR)/data $(TEST_DIR)/probe
@@ -103,7 +102,7 @@ test-up: image
 	-@docker rm -f fbmon-test >/dev/null 2>&1
 	docker run -d --name fbmon-test --restart unless-stopped \
 	  --network host --pid host --cap-add NET_RAW --cap-add NET_ADMIN --cap-add SYS_ADMIN \
-	  --cap-add SYS_RAWIO $(foreach d,$(TEST_DISKS),--device /dev/$(d):/dev/$(d):r) \
+	  --cap-add SYS_RAWIO -v /dev:/host/dev:ro --device-cgroup-rule 'b *:* r' \
 	  $(if $(wildcard /dev/zfs),--device /dev/zfs) \
 	  $(if $(wildcard deploy/dev/truenas.env),--env-file deploy/dev/truenas.env) \
 	  -e FBMON_LISTEN=$(TEST_BIND):$(TEST_PORT) -e FB_PASSWORD=$(FB_TEST_PASSWORD) \

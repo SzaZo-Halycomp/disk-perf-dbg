@@ -6,15 +6,11 @@ services:
     network_mode: host
     pid: host
     cap_add: [NET_RAW, NET_ADMIN, SYS_ADMIN, SYS_RAWIO]
-    devices:                          # for smart: every disk (names as in /sys/block), read-only
-      - /dev/sda:/dev/sda:r
-      - /dev/sdb:/dev/sdb:r
-      - /dev/sdc:/dev/sdc:r
-      - /dev/sdd:/dev/sdd:r
-      - /dev/nvme0n1:/dev/nvme0n1:r
-      - /dev/nvme1n1:/dev/nvme1n1:r
+    device_cgroup_rules:              # disks and smart: read any block device (ADR 005), no write
+      - "b *:* r"
+    devices:
       - /dev/zfs:/dev/zfs               # for zfs pool health: fbmon only runs `zpool status` (ADR 004)
-    # privileged: true                # simpler alternative to cap_add + devices
+    # privileged: true                # simpler alternative to cap_add + device rules
     environment:
       TZ: Europe/Budapest
       FB_PASSWORD: masterkey
@@ -24,6 +20,7 @@ services:
       - /mnt/<pool>/fbmon/data:/data
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+      - /dev:/host/dev:ro             # the disks by ID (/dev/disk/by-id); a disk added or removed needs no change here
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /mnt/.ix-apps/app_mounts/firebird-504/data:/probe   # SAME dataset as the Firebird DB
     restart: unless-stopped

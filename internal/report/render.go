@@ -174,7 +174,11 @@ func renderMarkdown(rep Report, loc *time.Location) string {
 		if d.Rotational {
 			kind = "HDD"
 		}
-		p("- disk %s: %s, %s, %s GB\n", d.Dev, d.Model, kind, fmtNum(d.SizeGB))
+		name := d.Name
+		if name != d.Dev {
+			name += " (" + d.Dev + ")"
+		}
+		p("- disk %s: %s, %s, %s GB\n", name, d.Model, kind, fmtNum(d.SizeGB))
 	}
 	p("\n## Incidents (%d)\n", len(rep.Incidents))
 	for _, in := range rep.Incidents {
@@ -250,7 +254,11 @@ func renderMarkdown(rep Report, loc *time.Location) string {
 				fmtVal(z.SyncP95Ms, "ms"), fmtVal(z.SyncMaxMs, "ms"), z.SlowTxgs, fmtVal(z.DirtyMaxMB, "MiB"))
 		}
 		for _, d := range pl.Devices {
-			p("- pool %s device %s: %s, errors read %d / write %d / checksum %d, slow I/Os %d", d.Pool, d.Vdev, d.State,
+			dev := d.Vdev
+			if d.Disk != "" {
+				dev += " (" + d.Disk + ")"
+			}
+			p("- pool %s device %s: %s, errors read %d / write %d / checksum %d, slow I/Os %d", d.Pool, dev, d.State,
 				d.Read, d.Write, d.Checksum, d.SlowIOs)
 			if d.NewErrs > 0 {
 				p(", %d new in the range", d.NewErrs)

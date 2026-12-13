@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"fbmon/internal/core"
+	"fbmon/internal/hostdisk"
 	"fbmon/internal/modules/fbheader"
 	"fbmon/internal/store"
 
@@ -26,6 +27,9 @@ import (
 // Module is the zfs module.
 type Module struct {
 	proc   string
+	sys    string
+	devDir string
+	watch  *core.DiskWatch
 	slowMs float64 // a txg sync slower than this is logged (modules.zfs.slow_txg_ms)
 
 	// rawNow returns CLOCK_MONOTONIC_RAW in ns: the clock of the txg birth
@@ -48,13 +52,14 @@ type Module struct {
 	healthAt   time.Time
 	healthErr  string            // last error, logged once
 	vdevSeen   map[string]Vdev   // pool/vdev → last recorded
+	vdevDisk   map[string]string // pool/vdev → disk name last recorded
 	poolText   map[string]string // pool+" scan"/" status" → last recorded
 }
 
 // New returns the zfs module.
 func New(cfg *core.Config) *Module {
 	mc, _ := cfg.Module("zfs")
-	m := &Module{proc: cfg.Host.Proc, slowMs: float64(mc.Int("slow_txg_ms", 2000)), rawNow: monotonicRaw}
+	m := &Module{proc: cfg.Host.Proc, sys: cfg.Host.Sys, devDir: cfg.Disks.DevDir, watch: cfg.Watch, slowMs: float64(mc.Int("slow_txg_ms", 2000)), rawNow: monotonicRaw}
 	if mc.Bool("pool_health", true) {
 		if bin, err := exec.LookPath(mc.String("zpool", "zpool")); err == nil {
 			if _, err := os.Stat(mc.String("zfs_device", "/dev/zfs")); err == nil {
@@ -75,6 +80,7 @@ var eventTables = []store.EventTable{{
 		{Name: "ts", Title: "Seen", Type: "time"},
 		{Name: "pool", Title: "Pool", Type: "text"},
 		{Name: "vdev", Title: "Device", Type: "text"},
+		{Name: "disk", Title: "Disk", Type: "text"},
 		{Name: "state", Title: "State", Type: "text"},
 		{Name: "read_errors", Title: "Read err", Type: "number"},
 		{Name: "write_errors", Title: "Write err", Type: "number"},
@@ -131,6 +137,7 @@ func (*Module) Migrations() []string {
 			read_errors INTEGER, write_errors INTEGER, checksum_errors INTEGER, slow_ios INTEGER, leaf INTEGER,
 			run_id INTEGER, incident_id INTEGER)`,
 		`CREATE INDEX zfs_vdev_ts ON zfs_vdev(ts)`,
+		`ALTER TABLE zfs_vdev ADD COLUMN disk TEXT`, // the watched disk's name (ADR 005)
 	}
 }
 
@@ -152,6 +159,7 @@ func (m *Module) Start(_ context.Context, env core.ModuleEnv) error {
 	m.havePrevTx = false
 	m.healthAt = time.Time{}
 	m.vdevSeen = map[string]Vdev{}
+	m.vdevDisk = map[string]string{}
 	m.poolText = map[string]string{}
 	if m.zpool == "" {
 		env.Logger.Info("zfs pool health off: no zpool binary or /dev/zfs (devices: /dev/zfs)")
@@ -274,6 +282,7 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 			}
 		} else {
 			m.healthErr = ""
+			watching, _ := hostdisk.Watching(m.watch, m.sys, hostdisk.DevDir(m.devDir))
 			for _, p := range pools {
 				lbl := map[string]string{"pool": p.Name}
 				var errs, slow uint64
@@ -283,8 +292,14 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 						slow += v.SlowIO
 					}
 					key := p.Name + "/" + v.Name
-					if old, seen := m.vdevSeen[key]; !seen || old != v {
-						vdevRows = append(vdevRows, vdevRow{p.Name, v})
+					disk := ""
+					if w, ok := hostdisk.ByID(watching, v.Devid); ok {
+						disk = w.Name
+					} else if w, ok := watching[hostdisk.WholeDisk(v.Path)]; ok {
+						disk = w.Name // devid is from the import, or not unique (usb-): the path is now
+					}
+					if old, seen := m.vdevSeen[key]; !seen || old != v || m.vdevDisk[key] != disk {
+						vdevRows = append(vdevRows, vdevRow{p.Name, v, disk})
 					}
 				}
 				add("zfs.pool_errors", "", float64(errs), lbl)
@@ -327,8 +342,8 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 		for _, r := range vdevRows {
 			v := r.v
 			if _, err := b.Tx().ExecContext(ctx, `INSERT INTO zfs_vdev(ts, pool, vdev, state, read_errors, write_errors,
-				checksum_errors, slow_ios, leaf, run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				ts, r.pool, v.Name, v.State, v.Read, v.Write, v.Checksum, v.SlowIO, v.Leaf, runID); err != nil {
+				checksum_errors, slow_ios, leaf, run_id, disk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				ts, r.pool, v.Name, v.State, v.Read, v.Write, v.Checksum, v.SlowIO, v.Leaf, runID, nullStr(r.disk)); err != nil {
 				return err
 			}
 		}
@@ -346,6 +361,7 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	}
 	for _, r := range vdevRows {
 		m.vdevSeen[r.pool+"/"+r.v.Name] = r.v
+		m.vdevDisk[r.pool+"/"+r.v.Name] = r.disk
 	}
 	return nil
 }
@@ -353,6 +369,14 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 type vdevRow struct {
 	pool string
 	v    Vdev
+	disk string
+}
+
+func nullStr(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 func (m *Module) health(ctx context.Context) ([]PoolHealth, error) {

@@ -75,10 +75,15 @@ func TestCollect(t *testing.T) {
 		modtest.WriteFile(t, sys, "block/"+d+"/queue/zoned", "none\n")
 		modtest.WriteFile(t, dev, d, "")
 	}
-	cfg := modtest.Config(t, "host: { sys: "+sys+" }\nmodules:\n  smart: { dev_dir: "+dev+" }\n")
+	// no udev links here: the disks' IDs are dev-<name>
+	cfg := modtest.Config(t, "host: { sys: "+sys+" }\ndisks:\n  dev_dir: "+dev+"\n  watch:\n"+
+		"    - { id: dev-sda, name: sda }\n    - { id: dev-sdb, name: sdb }\n    - { id: dev-sdc, name: sdc }\n")
 	m := New(cfg)
 	sdb := string(load(t, "sdb.json"))
-	m.run = func(_ context.Context, path string) ([]byte, error) {
+	m.run = func(_ context.Context, path, kind string) ([]byte, error) {
+		if kind != "sat" {
+			return nil, errors.New("kind " + kind)
+		}
 		switch filepath.Base(path) {
 		case "sda":
 			return load(t, "sda.json"), nil
@@ -110,7 +115,7 @@ func TestCollect(t *testing.T) {
 	if err := m2.Collect(ctx, "light"); err != nil {
 		t.Fatal(err)
 	}
-	if v := modtest.Latest(t, env.Store, "smart.load_cycles_per_h")[`{"dev":"sdb"}`]; v != 30 {
+	if v := modtest.Latest(t, env.Store, "smart.load_cycles_per_h")[`{"disk":"sdb"}`]; v != 30 {
 		t.Errorf("load cycles/h %v", v)
 	}
 	var alert string

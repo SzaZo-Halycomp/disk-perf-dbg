@@ -78,8 +78,10 @@ type KV struct {
 	Since int64  `json:"since,omitempty"`
 }
 
-// DiskDev is one block device.
+// DiskDev is one block device: a watched disk by name (Dev is its sdX at
+// the end of the range), or a zvol/md by device.
 type DiskDev struct {
+	Name       string  `json:"name"`
 	Dev        string  `json:"dev"`
 	Model      string  `json:"model"`
 	Rotational bool    `json:"rotational"`
@@ -147,6 +149,7 @@ type PoolRow struct {
 type VdevRow struct {
 	Pool     string `json:"pool"`
 	Vdev     string `json:"device"`
+	Disk     string `json:"disk,omitempty"` // the watched disk's name
 	State    string `json:"state"`
 	Read     int64  `json:"read_errors"`
 	Write    int64  `json:"write_errors"`
@@ -382,9 +385,19 @@ func (c *collector) system() System {
 	if ss := c.series("fb.db_size_mb"); len(ss) > 0 {
 		sys.DBSizeMB = round2(ss[0].Last())
 	}
-	for _, r := range c.rows("disk_info", `SELECT dev, model, rotational, size_gb, MAX(ts) FROM disk_info
-		WHERE ts <= ? GROUP BY dev ORDER BY dev`, c.to) {
-		sys.Disks = append(sys.Disks, DiskDev{Dev: txt(r["dev"]), Model: txt(r["model"]),
+	// the newest info per disk (by ID; by device for zvols and older
+	// data), for the disks that have I/O data in the range
+	seen := map[string]bool{}
+	for _, s := range c.series("disk.util_pct") {
+		seen[s.Disk()] = true
+	}
+	for _, r := range c.rows("disk_info", `SELECT d.dev, COALESCE(d.name, d.dev) AS name, d.model, d.rotational, d.size_gb
+		FROM disk_info d WHERE d.ts = (SELECT MAX(ts) FROM disk_info WHERE COALESCE(disk_id, dev) = COALESCE(d.disk_id, d.dev)
+		AND ts <= ?) ORDER BY name`, c.to) {
+		if !seen[txt(r["name"])] {
+			continue
+		}
+		sys.Disks = append(sys.Disks, DiskDev{Name: txt(r["name"]), Dev: txt(r["dev"]), Model: txt(r["model"]),
 			Rotational: i64(r["rotational"]) == 1, SizeGB: f64(r["size_gb"])})
 	}
 	return sys
@@ -513,7 +526,7 @@ func (c *collector) devices() []VdevRow {
 		if !pools[txt(r["pool"])] {
 			continue
 		}
-		v := VdevRow{Pool: txt(r["pool"]), Vdev: txt(r["vdev"]), State: txt(r["state"]), Read: i64(r["read_errors"]),
+		v := VdevRow{Pool: txt(r["pool"]), Vdev: txt(r["vdev"]), Disk: txt(r["disk"]), State: txt(r["state"]), Read: i64(r["read_errors"]),
 			Write: i64(r["write_errors"]), Checksum: i64(r["checksum_errors"]), SlowIOs: i64(r["slow_ios"])}
 		// a device first seen in the range (fbmon started) has no new errors:
 		// its counts may be years old
@@ -530,6 +543,10 @@ func (c *collector) devices() []VdevRow {
 	})
 	return out
 }
+
+// smartFresh: a SMART reading this much older than the range still
+// describes the disk (smart reads hourly).
+const smartFresh = 3 * 3600 * 1000
 
 func (c *collector) platform() PlatformRep {
 	var p PlatformRep
@@ -558,9 +575,12 @@ func (c *collector) platform() PlatformRep {
 		f := round2(f64(v))
 		return &f
 	}
-	for _, r := range c.rows("smart_snapshot", `SELECT * FROM smart_snapshot s WHERE s.ts = (SELECT MAX(ts) FROM smart_snapshot
-		WHERE dev = s.dev AND ts <= ?) ORDER BY dev`, c.to) {
-		p.SMART = append(p.SMART, SmartRow{Dev: txt(r["dev"]), State: txt(r["state"]), Model: txt(r["model"]),
+	// the newest reading per disk (by ID), if it is at most smartFresh old:
+	// a disk taken out keeps its last reading in the store
+	for _, r := range c.rows("smart_snapshot", `SELECT *, COALESCE(s.name, s.dev) AS disk FROM smart_snapshot s
+		WHERE s.ts = (SELECT MAX(ts) FROM smart_snapshot WHERE COALESCE(disk_id, dev) = COALESCE(s.disk_id, s.dev) AND ts <= ?)
+		AND s.ts >= ? ORDER BY disk`, c.to, c.from-smartFresh) {
+		p.SMART = append(p.SMART, SmartRow{Dev: txt(r["disk"]), State: txt(r["state"]), Model: txt(r["model"]),
 			SMR: i64(r["smr"]) == 1, SMRReason: txt(r["smr_reason"]), Temp: num(r["temp"]), POH: num(r["poh"]),
 			LoadCycles: num(r["load_cycles"]), LoadCyclesH: num(r["load_cycles_h"]), Realloc: num(r["realloc"]),
 			Pending: num(r["pending"]), CRC: num(r["crc"]), APM: txt(r["apm"]), Alert: txt(r["alert"])})
@@ -623,7 +643,7 @@ func (c *collector) disks() []DiskRow {
 		"disk.aqu_sz":     func(r *DiskRow, s Stat) { r.QueueSz = s },
 	} {
 		for _, s := range c.series(name) {
-			set(get(s.Label("dev")), statOf([]Series{s}))
+			set(get(s.Disk()), statOf([]Series{s}))
 		}
 	}
 	out := make([]DiskRow, 0, len(by))

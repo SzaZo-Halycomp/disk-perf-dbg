@@ -104,6 +104,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   them as evidence.
 - Network interface throughput against link speed (`nic.*` in the host module) and
   rule R13 "Link saturated".
+- Disks by stable ID (ADR 005): a Disks page lists the host's disks (model, serial,
+  size, pool, current sdX) and saves which to watch, with a name for each, in
+  `fbmon.yaml` (`disks.watch`; the first start saves all). Charts, SMART history and
+  reports follow a disk when its sdX changes; a missing disk is shown, not an error.
+  The container reads the host's `/dev` read-only with a `b *:* r` device rule instead
+  of one `devices:` entry per disk, so an unplugged disk no longer stops it.
 - Timeline charts grouped in collapsible sections (Firebird, Storage / ZFS, Network,
   Host, Containers); the chart picker is grouped the same way with all / none per
   section; a chart with more than 6 lines (containers) shows the 5 busiest and one

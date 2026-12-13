@@ -16,6 +16,52 @@ import (
 // be normalized. The result must still be a valid configuration, and it is
 // written atomically (temp file + rename).
 func SetModuleEnabledInFile(path, module string, enabled bool) error {
+	return editConfigFile(path, func(root *yaml.Node) error {
+		mods := mappingChild(root, "modules", 0) // 0 = block style
+		mod := mappingChild(mods, module, yaml.FlowStyle)
+		value := "false"
+		if enabled {
+			value = "true"
+		}
+		if v := mapValue(mod, "enabled"); v != nil {
+			v.Kind, v.Tag, v.Value, v.Content = yaml.ScalarNode, "!!bool", value, nil
+		} else {
+			// Put "enabled" first, as everywhere else in the file.
+			mod.Content = append([]*yaml.Node{
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "enabled"},
+				{Kind: yaml.ScalarNode, Tag: "!!bool", Value: value},
+			}, mod.Content...)
+		}
+		return nil
+	})
+}
+
+// SetDiskWatchInFile saves disks.watch (ADR 005) in the YAML file at path,
+// like SetModuleEnabledInFile.
+func SetDiskWatchInFile(path string, list []WatchedDisk) error {
+	return editConfigFile(path, func(root *yaml.Node) error {
+		disks := mappingChild(root, "disks", 0)
+		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		for _, d := range list {
+			seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle,
+				Content: []*yaml.Node{
+					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "id"}, {Kind: yaml.ScalarNode, Tag: "!!str", Value: d.ID},
+					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "name"}, {Kind: yaml.ScalarNode, Tag: "!!str", Value: d.Name, Style: yaml.DoubleQuotedStyle},
+				}})
+		}
+		if v := mapValue(disks, "watch"); v != nil {
+			*v = *seq
+		} else {
+			disks.Content = append(disks.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "watch"}, seq)
+		}
+		return nil
+	})
+}
+
+// editConfigFile reads the YAML file at path (or starts an empty one),
+// lets edit change its top-level map, checks the result is a valid config
+// and writes it atomically. Comments and other keys stay.
+func editConfigFile(path string, edit func(root *yaml.Node) error) error {
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -33,23 +79,9 @@ func SetModuleEnabledInFile(path, module string, enabled bool) error {
 	if root.Kind != yaml.MappingNode {
 		return fmt.Errorf("%s: top level is not a map", path)
 	}
-
-	mods := mappingChild(root, "modules", 0) // 0 = block style
-	mod := mappingChild(mods, module, yaml.FlowStyle)
-	value := "false"
-	if enabled {
-		value = "true"
+	if err := edit(root); err != nil {
+		return err
 	}
-	if v := mapValue(mod, "enabled"); v != nil {
-		v.Kind, v.Tag, v.Value, v.Content = yaml.ScalarNode, "!!bool", value, nil
-	} else {
-		// Put "enabled" first, as everywhere else in the file.
-		mod.Content = append([]*yaml.Node{
-			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "enabled"},
-			{Kind: yaml.ScalarNode, Tag: "!!bool", Value: value},
-		}, mod.Content...)
-	}
-
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
 	enc.SetIndent(2)

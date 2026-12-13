@@ -1031,12 +1031,13 @@ func ruleConfig(e *Env) Verdict {
 		return v
 	}
 	// the newest reading of each disk up to the end of the window
-	disks := e.rows("smart_snapshot", `SELECT s.dev, s.model, s.smr, s.smr_reason, s.load_cycles_h FROM smart_snapshot s
-		WHERE s.state = 'ok' AND s.ts = (SELECT MAX(ts) FROM smart_snapshot WHERE dev = s.dev AND state = 'ok' AND ts <= ?)`, e.To)
+	disks := e.rows("smart_snapshot", `SELECT COALESCE(s.name, s.dev) AS dev, s.model, s.smr, s.smr_reason, s.load_cycles_h
+		FROM smart_snapshot s WHERE s.state = 'ok' AND s.ts = (SELECT MAX(ts) FROM smart_snapshot
+		WHERE COALESCE(disk_id, dev) = COALESCE(s.disk_id, s.dev) AND state = 'ok' AND ts <= ?)`, e.To)
 	written := map[string]float64{}
 	for _, s := range e.S("disk.w_s") {
 		mx, _ := s.Max()
-		written[s.Label("dev")] = mx
+		written[s.Disk()] = mx
 	}
 	var smr, smrWritten, cycling []string
 	for _, d := range disks {

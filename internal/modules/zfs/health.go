@@ -68,6 +68,8 @@ func (s Scan) Summary() string {
 // the last zpool clear).
 type Vdev struct {
 	Name, Type, State             string
+	Devid                         string // by-id name of a disk (with -partN) when imported, "" for others
+	Path                          string // the device now, e.g. /dev/sdc1
 	Leaf                          bool
 	Read, Write, Checksum, SlowIO uint64
 }
@@ -95,6 +97,8 @@ func (n *num) UnmarshalJSON(b []byte) error {
 
 type jsonVdev struct {
 	Name     string              `json:"name"`
+	Devid    string              `json:"devid"`
+	Path     string              `json:"path"`
 	Type     string              `json:"vdev_type"`
 	State    string              `json:"state"`
 	Read     num                 `json:"read_errors"`
@@ -163,7 +167,7 @@ func ParseZpoolStatus(b []byte) ([]PoolHealth, error) {
 func walk(v jsonVdev, pool string, out *[]Vdev) {
 	leaf := len(v.Vdevs) == 0
 	if leaf || (v.State != "" && v.State != "ONLINE") {
-		*out = append(*out, Vdev{Name: v.Name, Type: v.Type, State: v.State, Leaf: leaf,
+		*out = append(*out, Vdev{Name: v.Name, Type: v.Type, State: v.State, Leaf: leaf, Devid: v.Devid, Path: v.Path,
 			Read: uint64(v.Read), Write: uint64(v.Write), Checksum: uint64(v.Checksum), SlowIO: uint64(v.SlowIOs)})
 	}
 	for _, c := range sorted(v.Vdevs) {
