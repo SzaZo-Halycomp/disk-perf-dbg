@@ -366,6 +366,12 @@ A target is an address string or `{addr, name, layer, via}` (ADR 007, §5.6); me
 carry `ip` and, when set, `target` (the name) and `layer`. Events `net_outage` (ts_start,
 ts_end, target, layer, lost): down after 3 lost rounds in a row, up after 2 answered
 rounds; only for configured targets, not auto-discovered clients.
+As built: a round is lost when no echo came back or none could be sent (no route, so
+this machine's own link counts); such a configured target is charted as 100 % loss.
+The row is written when the target goes down, updated every round (`duration_ms`,
+`rounds`, `lost`) and closed at the first answered round of the recovery; a row left
+open by a restart is closed at its last round. While down, the event fires the trigger
+every round, and once more when the target is back. The Network page shows "down since".
 
 **net-path** (ADR 007; off by default, on in the network watch config) — what ping
 cannot see, every interval (default light 10 s, detailed 5 s):
@@ -787,9 +793,10 @@ modules:
   fsync-probe:   { enabled: true,  light: 30s, detailed: 5s, dir: /probe, count: 5 }
   net-latency:   { enabled: true,  interface: auto, ports: [3050, 8100], stall_ms: 1000, client_gap_ms: 5000 }
   tcp-stats:     { enabled: true,  light: 30s, detailed: 5s, ports: [3050, 8100], rtt_ms: 50 }
-  ping:          { enabled: true,  light: 30s, detailed: 5s, targets: [], auto_clients: true, count: 3, max_targets: 64, discover: false }
+  ping:          { enabled: true,  light: 30s, detailed: 5s, targets: [], auto_clients: true, count: 3, max_targets: 64, discover: false, down_after: 3, up_after: 2 }
   # targets: "10.0.0.5" or { addr: 192.168.1.1, name: router, layer: router, via: "" } (ADR 007);
   # edited on the Network page. discover: true fills an empty list at the first start.
+  # down_after / up_after: lost rounds in a row for an outage, answered rounds to end it.
   net-path:      { enabled: false, light: 10s, detailed: 5s, trace_every: 10m, connect: ["1.1.1.1:443", "www.google.com:443"], dns: { names: [example.com, cloudflare.com], servers: [gateway, 1.1.1.1] } }
   fb-header:     { enabled: true,  light: 30s, detailed: 5s }
   fb-mon:        { enabled: true,  light: 30s, detailed: 5s, sql_max_len: 2000 }

@@ -32,6 +32,7 @@ type Module struct {
 	count       int
 	maxTargets  int
 	clientTTL   time.Duration
+	track       *tracker // outages of the configured targets
 
 	env        core.ModuleEnv
 	privileged bool
@@ -55,6 +56,7 @@ func New(cfg *core.Config) *Module {
 		count:       max(1, mc.Int("count", 3)),
 		maxTargets:  max(1, mc.Int("max_targets", 64)),
 		clientTTL:   10 * time.Minute,
+		track:       newTracker(mc.Int("down_after", 3), mc.Int("up_after", 2)),
 		clients:     map[string]seenSet{},
 	}
 }
@@ -73,6 +75,20 @@ func (m *Module) Describe() core.ModuleInfo {
 			{Name: "ping.targets", Description: "targets pinged"},
 			{Name: "ping.worst_loss_pct", Unit: "%"}, {Name: "ping.worst_rtt_ms", Unit: "ms"},
 		},
+		EventTables: []store.EventTable{{
+			ID: "net-outages", Title: "Network outages", Table: "net_outage", TSCol: "ts_start",
+			Columns: []store.EventColumn{
+				{Name: "ts_start", Title: "Down since", Type: "time"},
+				{Name: "ts_end", Title: "Back at", Type: "time"},
+				{Name: "duration_ms", Title: "ms", Type: "number"},
+				{Name: "target", Title: "Target", Type: "text"},
+				{Name: "ip", Title: "Address", Type: "text"},
+				{Name: "layer", Title: "Layer", Type: "text"},
+				{Name: "via", Title: "Behind", Type: "text"},
+				{Name: "rounds", Title: "Lost rounds", Type: "number"},
+				{Name: "lost", Title: "Lost echoes", Type: "number"},
+			},
+		}},
 		DefaultLight:    30 * time.Second,
 		DefaultDetailed: 5 * time.Second,
 	}
@@ -91,7 +107,16 @@ func (m *Module) describe() string {
 	return fmt.Sprintf("%d ICMP echoes per target and interval to %s.", m.count, strings.Join(to, " and "))
 }
 
-func (*Module) Migrations() []string { return nil }
+// Migrations: net_outage has one row per outage of a configured target
+// (ADR 007); ts_end stays NULL while it lasts, duration_ms and the lost
+// counts grow every round.
+func (*Module) Migrations() []string {
+	return []string{
+		`CREATE TABLE net_outage (ts_start INTEGER NOT NULL, ts_end INTEGER, duration_ms INTEGER, ip TEXT,
+			target TEXT, layer TEXT, via TEXT, rounds INTEGER, lost INTEGER, run_id INTEGER, incident_id INTEGER)`,
+		`CREATE INDEX net_outage_ts ON net_outage(ts_start)`,
+	}
+}
 
 // Check needs a raw ICMP socket (CAP_NET_RAW) or, failing that, the
 // unprivileged ICMP sockets the kernel allows by net.ipv4.ping_group_range.
@@ -112,8 +137,13 @@ func (m *Module) Check(context.Context) core.PrereqResult {
 	return core.Unavailable("cannot open an ICMP socket: needs CAP_NET_RAW (or net.ipv4.ping_group_range)")
 }
 
-func (m *Module) Start(_ context.Context, env core.ModuleEnv) error {
+func (m *Module) Start(ctx context.Context, env core.ModuleEnv) error {
 	m.env = env
+	// An outage left open by an earlier process ends at its last round seen.
+	if _, err := env.Store.DB().ExecContext(ctx, `UPDATE net_outage SET ts_end = ts_start + COALESCE(duration_ms, 0)
+		WHERE ts_end IS NULL`); err != nil {
+		env.Logger.Warn("ping: cannot close old outages", "err", err)
+	}
 	if m.discover && len(m.targets.List()) == 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		m.stopDisc, m.discDone = cancel, make(chan struct{})
@@ -198,7 +228,15 @@ func (m *Module) seen(ev core.Event) {
 // clients currently connected by any publisher's latest list (a list older
 // than the TTL, from a module that stopped, is dropped), up to maxTargets.
 func (m *Module) Targets(now time.Time) []core.NetTarget {
+	out, _ := m.targetsNow(now)
+	return out
+}
+
+// targetsNow is Targets, and how many of them (the first ones) are
+// configured.
+func (m *Module) targetsNow(now time.Time) ([]core.NetTarget, int) {
 	out := m.targets.List()
+	nCfg := min(len(out), m.maxTargets)
 	have := map[string]bool{}
 	for _, t := range out {
 		have[t.Addr] = true
@@ -225,7 +263,7 @@ func (m *Module) Targets(now time.Time) []core.NetTarget {
 	if len(out) > m.maxTargets {
 		out = out[:m.maxTargets]
 	}
-	return out
+	return out, nCfg
 }
 
 // Result is one target's round.
@@ -278,7 +316,7 @@ func (m *Module) pingOne(ctx context.Context, target string) Result {
 
 func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	now := m.env.Clock.Now()
-	targets := m.Targets(now)
+	targets, nCfg := m.targetsNow(now)
 	results := make([]Result, len(targets))
 	sem := make(chan struct{}, parallel)
 	var wg sync.WaitGroup
@@ -303,14 +341,20 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	}
 	var worstLoss, worstRtt float64
 	var failed []string
+	nCfgFailed := 0 // configured targets that failed: their outage events tell, not a log line per round
 	for i, r := range results {
-		if r.Err != nil {
-			failed = append(failed, r.Target+": "+r.Err.Error())
-			continue
-		}
 		l := map[string]string{"ip": r.Target}
 		if t := targets[i]; t.Name != "" || t.Layer != "" {
 			l["target"], l["layer"] = t.Label(), t.Layer
+		}
+		if r.Err != nil {
+			failed = append(failed, r.Target+": "+r.Err.Error())
+			if i < nCfg { // no route: lost, as the outage counts it
+				pt("ping.loss_pct", "%", 100, l)
+				nCfgFailed++
+				worstLoss = 100
+			}
+			continue
 		}
 		pt("ping.loss_pct", "%", r.LossPct, l)
 		if r.Recv > 0 {
@@ -325,9 +369,16 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 		}
 	}
 	pt("ping.targets", "", float64(len(targets)), nil)
-	if len(targets) > len(failed) {
+	if len(targets) > len(failed) || nCfgFailed > 0 {
 		pt("ping.worst_loss_pct", "%", worstLoss, nil)
 		pt("ping.worst_rtt_ms", "ms", worstRtt, nil)
+	}
+	changes := m.track.round(ts, m.count, targets[:nCfg], results[:nCfg])
+	var runID any
+	if len(changes) > 0 {
+		if id := m.env.Store.ActiveRunID(ctx); id != 0 {
+			runID = id
+		}
 	}
 	if err := m.env.Store.WriteBatch(ctx, func(b *store.Batch) error {
 		for _, p := range pts {
@@ -335,15 +386,65 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 				return err
 			}
 		}
+		for _, c := range changes {
+			if err := writeOutage(ctx, b, c, ts, runID); err != nil {
+				return err
+			}
+		}
 		return nil
 	}); err != nil {
 		return err
 	}
+	for _, c := range changes {
+		m.publishOutage(c)
+	}
 	if len(failed) > 0 && len(failed) == len(targets) {
 		return fmt.Errorf("ping failed: %v", failed)
 	}
-	for _, f := range failed {
+	for _, f := range failed[nCfgFailed:] {
 		m.env.Logger.Warn("ping", "target", f)
 	}
 	return nil
+}
+
+// writeOutage inserts, updates or closes a target's net_outage row.
+func writeOutage(ctx context.Context, b *store.Batch, c change, ts int64, runID any) error {
+	end := ts
+	if c.Kind == outUp {
+		end = c.End
+	}
+	dur := end - c.Start
+	if c.Kind == outDown || *c.row == 0 {
+		res, err := b.Tx().ExecContext(ctx, `INSERT INTO net_outage(ts_start, duration_ms, ip, target, layer, via,
+			rounds, lost, run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			c.Start, dur, c.Target.Addr, c.Target.Label(), c.Target.Layer, c.Target.Via, c.Rounds, c.Lost, runID)
+		if err != nil {
+			return err
+		}
+		if *c.row, err = res.LastInsertId(); err != nil {
+			return err
+		}
+	}
+	var tsEnd any
+	if c.Kind == outUp {
+		tsEnd = end
+	}
+	_, err := b.Tx().ExecContext(ctx, `UPDATE net_outage SET duration_ms = ?, rounds = ?, lost = ?, ts_end = ?
+		WHERE rowid = ?`, dur, c.Rounds, c.Lost, tsEnd, *c.row)
+	return err
+}
+
+// publishOutage tells the incident detector: a target with a layer that is
+// down is a trigger (SPEC §4.3) for as long as it stays down, and once more
+// when it is back, so the incident covers the recovery.
+func (m *Module) publishOutage(c change) {
+	if c.Kind == outDown {
+		m.env.Logger.Warn("ping: target down", "target", c.Target.Label(), "layer", c.Target.Layer)
+	} else if c.Kind == outUp {
+		m.env.Logger.Info("ping: target back", "target", c.Target.Label(), "layer", c.Target.Layer,
+			"down_for", time.Duration(c.End-c.Start)*time.Millisecond)
+	}
+	m.env.Bus.Publish(core.Event{Topic: "net.outage", TS: c.Start, Module: "ping", Data: map[string]any{
+		"ip": c.Target.Addr, "target": c.Target.Label(), "layer": c.Target.Layer, "via": c.Target.Via,
+		"rounds": c.Rounds, "lost": c.Lost, "open": c.Kind != outUp, "down_after": m.track.downAfter}})
 }

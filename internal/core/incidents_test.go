@@ -52,6 +52,9 @@ func TestClassify(t *testing.T) {
 		{Event{Topic: "locks.pending", Data: map[string]any{"owners": 1, "samples": 1}}, "lock_pending", false, false},
 		{Event{Topic: "locks.pending", Data: map[string]any{"owners": 2, "samples": 2}}, "lock_pending", true, true},
 		{Event{Topic: "mark.keyword", Data: map[string]any{"note": "hang at reception"}}, "mark", true, false},
+		{Event{Topic: "net.outage", Data: map[string]any{"rounds": 3, "down_after": 3, "layer": "router", "target": "router", "open": true}}, "net_outage", true, true},
+		{Event{Topic: "net.outage", Data: map[string]any{"rounds": 7, "down_after": 3, "layer": "isp", "open": false}}, "net_outage", true, false},
+		{Event{Topic: "net.outage", Data: map[string]any{"rounds": 5, "down_after": 3, "layer": "", "open": true}}, "", false, false},
 		{Event{Topic: "mark.added", Data: map[string]any{"note": "x"}}, "", false, false},
 		{Event{Topic: "net.client_gap", Data: map[string]any{"duration_ms": int64(60000)}}, "", false, false},
 	}

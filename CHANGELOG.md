@@ -13,6 +13,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   neighbour table; nothing is scanned. Saved in `modules.ping.targets`; ping uses the list from
   its next round and labels points with `target` and `layer`. `ping.discover: true` fills an
   empty list at the first start.
+- Network watch, step 2 (ADR 007): **outages** of the configured ping targets. A target is
+  down after 3 lost rounds in a row (no answer, or no route) and back after 2 answered rounds
+  (`ping.down_after`, `ping.up_after`). Each outage is a row in the new Events table
+  "Network outages" (`net_outage.csv` in reports), the Network page shows "down since", and
+  an outage of a target with a layer opens an incident (trigger `net_outage`).
 - fbmon M2 modules: `host` (CPU user/system/iowait/steal, load, memory/swap, PSI
   avg10 and share of the interval from the totals), `disks` (iostat -x values per
   device including flushes f/s and f_await, device model/rotational/size as events),
