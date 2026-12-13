@@ -17,14 +17,44 @@
     "fb.gap", "fb.tps", "fsync.max_ms", "disk.f_await_ms", "disk.w_await_ms", "disk.util_pct", "psi.some_pct",
     "cpu.iowait_pct", "disk.w_s", "disk.aqu_sz", "cpu.user_pct", "mem.used_pct", "demo.sine",
   ];
+  // Sections group the charts by what they are about; a metric goes to the
+  // first section whose prefix it has.
+  const SECTIONS = [
+    { id: "firebird", title: "Firebird", prefixes: ["fb.", "fbprobe.", "fbtrace.", "fblock."] },
+    { id: "storage", title: "Storage / ZFS", prefixes: ["fsync.", "disk.", "zfs.", "smart.", "truenas."] },
+    { id: "network", title: "Network", prefixes: ["net.", "tcp.", "ping.", "nic."] },
+    { id: "host", title: "Host", prefixes: ["cpu.", "load.", "mem.", "swap.", "psi."] },
+    { id: "containers", title: "Containers", prefixes: ["cg."] },
+    { id: "other", title: "Other", prefixes: [""] },
+  ];
+  const OPEN_KEY = "fbmon.timeline.closed"; // sections the user closed
+  // A chart with more lines than this shows the busiest TOP_SERIES and one
+  // "others" line (the highest of the rest at each time).
+  const MAX_SERIES = 6;
+  const TOP_SERIES = 5;
   const PALETTE = ["#2f6fd6", "#e8590c", "#2b8a3e", "#ae3ec9", "#f08c00", "#0c8599", "#c2255c", "#5c940d"];
 
   let state = null; // per mount
 
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
+  function sectionOf(name) {
+    return SECTIONS.find((sec) => sec.prefixes.some((p) => name.startsWith(p)));
+  }
+
+  function closedSections() {
+    // until the user opens or closes one: the many per-container charts start closed
+    try { return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) || '["containers","other"]')); } catch (_) { return new Set(); }
+  }
+
+  function setClosed(id, closed) {
+    const set = closedSections();
+    if (closed) set.add(id); else set.delete(id);
+    localStorage.setItem(OPEN_KEY, JSON.stringify([...set]));
+  }
+
   function labelText(labels) {
-    const parts = Object.entries(labels || {}).map(([k, v]) => k + "=" + v);
+    const parts = Object.entries(labels || {}).map(([k, v]) => (k ? k + "=" + v : v));
     return parts.length ? parts.join(", ") : "";
   }
 
@@ -197,8 +227,8 @@
     });
   }
 
-  // drawCharts appends one chart per metric name in set to container and
-  // returns the uPlot instances.
+  // drawCharts appends one chart per metric name in set to container,
+  // grouped in collapsible sections, and returns the uPlot instances.
   function drawCharts(container, set, rng, view) {
     const plots = [];
     const byName = new Map();
@@ -206,17 +236,67 @@
       if (!byName.has(m.name)) byName.set(m.name, { unit: m.unit, idx: [] });
       byName.get(m.name).idx.push(i);
     });
+    const closed = closedSections();
+    const bySection = new Map();
     for (const name of chartOrder([...byName.keys()])) {
-      const g = byName.get(name);
-      const [xs, ys] = chartData(set, g.idx);
-      const box = h("div", { class: "chart" },
-        h("h3", {}, name, g.unit ? h("span", { class: "unit" }, " (" + g.unit + ")") : null));
-      container.append(box);
-      const plot = makeChart(box, name, g.unit, g.idx.map((i) => set.series[i]), xs, ys, view);
-      plot.setScale("x", { min: rng.from / 1000, max: rng.to / 1000 });
-      plots.push(plot);
+      const sec = sectionOf(name);
+      if (!bySection.has(sec)) bySection.set(sec, []);
+      bySection.get(sec).push(name);
+    }
+    for (const sec of SECTIONS) {
+      const names = bySection.get(sec);
+      if (!names) continue;
+      const body = h("div", { class: "chart-grid" });
+      const det = h("details", { class: "chart-section", open: !closed.has(sec.id) },
+        h("summary", {}, sec.title, h("span", { class: "muted" }, " · " + names.length + " chart" + (names.length === 1 ? "" : "s"))),
+        body);
+      container.append(det);
+      const secPlots = [];
+      for (const name of names) {
+        const g = byName.get(name);
+        const { series, idx, values, others } = capSeries(set, g.idx);
+        const [xs, ys] = chartData({ ts: set.ts, values }, idx.map((_, k) => k));
+        const box = h("div", { class: "chart" },
+          h("h3", {}, name, g.unit ? h("span", { class: "unit" }, " (" + g.unit + ")") : null,
+            others ? h("span", { class: "muted", title: "the " + TOP_SERIES + " busiest lines, and the highest of the other " + others + " at each time" },
+              " · top " + TOP_SERIES + " of " + (TOP_SERIES + others)) : null));
+        body.append(box);
+        const plot = makeChart(box, name, g.unit, series, xs, ys, view);
+        plot.setScale("x", { min: rng.from / 1000, max: rng.to / 1000 });
+        plots.push(plot);
+        secPlots.push(plot);
+      }
+      // charts drawn while closed got a fallback width: fit them on opening
+      det.addEventListener("toggle", () => {
+        setClosed(sec.id, !det.open);
+        if (det.open) for (const p of secPlots) p.setSize({ width: chartWidth(body), height: 180 });
+      });
     }
     return plots;
+  }
+
+  // capSeries keeps a chart readable: with more than MAX_SERIES lines it
+  // keeps the TOP_SERIES with the highest peak and folds the rest into one
+  // "others" line, the highest of them at each time (a sum would be wrong
+  // for percentages).
+  function capSeries(set, idx) {
+    const pick = (list) => ({ series: list.map((i) => set.series[i]), idx: list, values: list.map((i) => set.values[i]), others: 0 });
+    if (idx.length <= MAX_SERIES) return pick(idx);
+    const peak = (i) => set.values[i].reduce((m, v) => (v != null && v > m ? v : m), -Infinity);
+    const ranked = [...idx].sort((a, b) => peak(b) - peak(a));
+    const top = ranked.slice(0, TOP_SERIES);
+    const rest = ranked.slice(TOP_SERIES);
+    const out = pick(top);
+    const other = set.ts.map((_, j) => {
+      let m = null;
+      for (const i of rest) { const v = set.values[i][j]; if (v != null && (m == null || v > m)) m = v; }
+      return m;
+    });
+    out.series.push({ name: set.series[idx[0]].name, unit: set.series[idx[0]].unit, labels: { "": "others (" + rest.length + ")" } });
+    out.values.push(other);
+    out.idx = [...top, -1];
+    out.others = rest.length;
+    return out;
   }
 
   // queryAll fetches names in chunks the API accepts and merges the sets
@@ -288,18 +368,34 @@
     return [outX, outC];
   }
 
+  // renderPicker lists the metrics by section, each section folded, with
+  // how many of its charts are shown and all / none buttons.
   function renderPicker() {
     const s = state;
     s.pickerEl.replaceChildren();
     if (!s.catalog.length) return;
-    for (const name of s.names) {
-      const cb = h("input", { type: "checkbox", checked: s.chosen.has(name), onchange: (e) => {
-        if (e.target.checked) s.chosen.add(name); else s.chosen.delete(name);
-        saveChoice(s.chosen);
-        load();
-      } });
-      s.pickerEl.append(h("label", {}, cb, name));
+    const desc = new Map(s.catalog.map((m) => [m.name, m.description || ""]));
+    const change = () => { saveChoice(s.chosen); renderPicker(); load(); };
+    const head = h("summary", {}, "Charts", h("span", { class: "muted" }, " · " + s.chosen.size + " of " + s.names.length + " shown"));
+    const wrap = h("details", { class: "picker-wrap", open: s.pickerOpen }, head);
+    wrap.addEventListener("toggle", () => { s.pickerOpen = wrap.open; });
+    for (const sec of SECTIONS) {
+      const names = s.names.filter((n) => sectionOf(n) === sec);
+      if (!names.length) continue;
+      const on = names.filter((n) => s.chosen.has(n)).length;
+      const boxes = names.map((name) => h("label", { title: desc.get(name) || "" },
+        h("input", { type: "checkbox", checked: s.chosen.has(name), onchange: (e) => {
+          if (e.target.checked) s.chosen.add(name); else s.chosen.delete(name);
+          change();
+        } }), name));
+      const all = (yes) => (e) => { e.preventDefault(); for (const n of names) { if (yes) s.chosen.add(n); else s.chosen.delete(n); } change(); };
+      wrap.append(h("div", { class: "picker-section" },
+        h("div", { class: "picker-head" }, h("strong", {}, sec.title), h("span", { class: "muted" }, " " + on + "/" + names.length),
+          h("button", { type: "button", class: "link", onclick: all(true) }, "all"),
+          h("button", { type: "button", class: "link", onclick: all(false) }, "none")),
+        h("div", { class: "chart-picker" }, ...boxes)));
     }
+    s.pickerEl.append(wrap);
   }
 
   async function loadCatalog() {
@@ -328,7 +424,7 @@
           h("button", { type: "button", onclick: async () => { await loadCatalog(); load(); } }, "Refresh")),
         h("div", { class: "muted", style: "margin:-4px 0 10px" }, info),
       );
-      state.pickerEl = h("div", { class: "chart-picker" });
+      state.pickerEl = h("div");
       state.charts = h("div");
       root.append(state.pickerEl, state.charts);
 

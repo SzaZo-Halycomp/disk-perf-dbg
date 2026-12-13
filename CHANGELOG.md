@@ -104,6 +104,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   them as evidence.
 - Network interface throughput against link speed (`nic.*` in the host module) and
   rule R13 "Link saturated".
+- Timeline charts grouped in collapsible sections (Firebird, Storage / ZFS, Network,
+  Host, Containers); the chart picker is grouped the same way with all / none per
+  section; a chart with more than 6 lines (containers) shows the 5 busiest and one
+  "others" line.
 
 ### Changed
 
