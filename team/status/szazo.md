@@ -6,11 +6,11 @@
 
 ## Now (claimed)
 
-- network-watch: ADR 007 + SPEC §5.6 (proposed): fbmon's second use, finding where a home/office network breaks; then M10
+- network-watch: ADR 007 accepted; M10 step 1: fbmon's second use, finding where a home/office network breaks; then M10
 
 ## Next
 
-1. szazo to review and accept ADR 007 (status Proposed), then M10 step 1: ping targets with layers + Network page.
+1. M10 step 1: ping targets with layers + Network page.
 2. After the copy: `zpool clear backuppool`, scrub; see whether R12 reports new checksum errors (USB hub suspected).
 3. M8 acceptance on TrueNAS (SPEC §11.1, steps in `2026-12-12-szazo-m8-platform.md`) with the new `truenas-full.yml` (`/dev:/host/dev:ro`, `device_cgroup_rules`, `/dev/zfs`); check `b *:* r` and `smartctl -d sat` there (SPEC §13).
 4. Later: M7 await weighting; M6 follow-ups; M9.

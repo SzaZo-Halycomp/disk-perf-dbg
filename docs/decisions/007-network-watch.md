@@ -1,6 +1,6 @@
 # 007: Network watch: find where a home or office network breaks
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-13
 - **Author:** szazo
 
