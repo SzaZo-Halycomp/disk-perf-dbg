@@ -18,6 +18,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`ping.down_after`, `ping.up_after`). Each outage is a row in the new Events table
   "Network outages" (`net_outage.csv` in reports), the Network page shows "down since", and
   an outage of a target with a layer opens an incident (trigger `net_outage`).
+- Network watch, step 3 (ADR 007): report rule **R14 "Network path"** names the first part
+  of the path that failed, from the outages and the targets that kept answering: the router
+  (with "restart or power loss likely" when everything came back within 30 s–5 min), the
+  line to the provider, the provider's network, or a device on the local network with the
+  devices behind it. A target that only stops answering pings is not blamed.
 - fbmon M2 modules: `host` (CPU user/system/iowait/steal, load, memory/swap, PSI
   avg10 and share of the interval from the totals), `disks` (iostat -x values per
   device including flushes f/s and f_await, device model/rotational/size as events),

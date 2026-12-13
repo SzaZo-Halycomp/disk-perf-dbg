@@ -683,7 +683,7 @@ Generated into `/data/reports/<timestamp>-<name>/` and downloadable as a ZIP:
   summary, evidence lines (module, metric, value, threshold, time) and a next-step
   hint. A rule whose modules wrote no data in the range is "not evaluated (module X
   not available)"; with some of them missing it runs on the rest and lists them.
-- **Top verdict:** the most confident fired **cause** (R1–R9) of at least 40 %.
+- **Top verdict:** the most confident fired **cause** (R1–R9, R14) of at least 40 %.
   R10–R13 are **findings** (risks to fix that do not explain a hang by
   themselves) and never become the top verdict. Otherwise: "No clear cause found".
 - **Rule details** (thresholds in `internal/report/rules.go`):
@@ -730,6 +730,17 @@ Generated into `/data/reports/<timestamp>-<name>/` and downloadable as a ZIP:
     errors or slow I/Os 60 %. The last scrub's result is evidence.
   - R13: `nic.util_pct` over 90 % in 2+ samples: 50 % + 30 % × the share of busy
     samples; says whether the link was receiving or sending.
+  - R14 (`net_outage` rows of targets with a layer; the targets with ping data in the
+    range are the contrast): outages within 15 s of each other are one failure. The
+    first failing part wins: router down with everything behind it 85 % (70 % "router,
+    or this machine's own link" when no `lan` target answered; "restart or power loss
+    likely" when it lasted 30 s–5 min); `isp` down with `internet` 85 % (60 % with no
+    router target); all `internet` down 80 % (60 % with no `isp` target); a `lan`
+    device 75 %, named with the devices `via` it. A target that stops answering while
+    the ones behind it answer (the router or ISP hop limiting pings, one public
+    address) is 30 %, not a cause. The longest most confident failure is the summary;
+    the others are evidence. This machine's link, DNS and single sites come with
+    net-path (M10 step 4).
   - R8 also shows the write throttle (`zfs.tx_over_max_s`, else `zfs.tx_delayed_s`)
     as evidence.
 - **CSV export with `none`:** `sql` becomes `stmt_kind`, `stmt_object`,
