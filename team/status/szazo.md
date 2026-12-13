@@ -29,6 +29,6 @@
 
 - 2026-12-13: M10 merged (PRs #12–#17): Network page, outages + trigger, R14, net-path, network-watch examples, arm64 cross-build, network lab with 4 passing scenarios.
 - 2026-12-13: Test fbmon: all 18 modules on again; network lab stopped.
-- 2026-12-13: 15 merged `wip/szazo/*` branches deleted; `wip/szazo/bootstrap` kept (superseded drafts, not needed).
+- 2026-12-13: All old `wip/szazo/*` branches deleted (15 merged); `wip/szazo/bootstrap` (superseded drafts) deleted too.
 - 2026-12-13: k3s-1 SSH key `~/.ssh/id_ed25519` for the Pi.
 - 2026-12-13: PR #11 merged: timeline drew nothing with > 50 charts ticked.
