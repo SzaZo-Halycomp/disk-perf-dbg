@@ -23,7 +23,7 @@
     s.rows = ans.disks.map((d) => ({
       d,
       tick: h("input", { type: "checkbox", checked: d.watched, onchange: () => { s.dirty = true; s.save.disabled = false; } }),
-      name: h("input", { type: "text", value: d.name, maxlength: 64, size: 26,
+      name: h("input", { type: "text", class: "disk-name", value: d.name, maxlength: 64, size: 36,
         oninput: () => { s.dirty = true; s.save.disabled = false; } }),
     }));
     const kind = (d) => (d.rotational === 1 ? "HDD" : d.rotational === 0 ? "SSD" : "");
@@ -33,7 +33,7 @@
         h("th", {}, "ID"))),
       h("tbody", {}, s.rows.map(({ d, tick, name }) => h("tr", { class: d.present ? "" : "muted" },
         h("td", {}, tick), h("td", {}, name), h("td", {}, status(d)), h("td", {}, d.dev || "–"), h("td", {}, d.model || ""),
-        h("td", {}, d.serial || ""), h("td", { class: "n" }, size(d.size_gb)), h("td", {}, kind(d)), h("td", {}, d.pool || ""),
+        h("td", {}, d.serial || ""), h("td", { class: "n nowrap" }, size(d.size_gb)), h("td", {}, kind(d)), h("td", {}, d.pool || ""),
         h("td", { class: "muted", title: (d.ids || []).join("\n") }, d.id)))));
     s.info.replaceChildren(ans.saved
       ? "Device nodes from " + ans.dev_dir + ". The choice is saved in fbmon.yaml (disks.watch)."

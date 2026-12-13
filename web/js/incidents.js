@@ -229,7 +229,7 @@
       det.timer = setInterval(() => { if (det && det.open) loadDetail(); }, 10000);
       det.onResize = () => {
         if (!det) return;
-        for (const p of det.plots) p.setSize({ width: fbmon.charts.width(det.charts), height: 180 });
+        fbmon.charts.fit(det.plots);
       };
       window.addEventListener("resize", det.onResize);
       loadDetail();

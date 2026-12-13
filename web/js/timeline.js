@@ -133,6 +133,11 @@
     return Math.max(300, container.clientWidth - 18);
   }
 
+  // fit sizes each chart to its own box (the grid has one or two columns).
+  function fit(plots) {
+    for (const p of plots) p.setSize({ width: chartWidth(p.root.parentElement), height: 180 });
+  }
+
   // view: {marks(), incidents(), onSelect(from, to)}.
   function makeChart(container, name, unit, series, xs, ys, view) {
     const muted = css("--muted");
@@ -269,7 +274,7 @@
       // charts drawn while closed got a fallback width: fit them on opening
       det.addEventListener("toggle", () => {
         setClosed(sec.id, !det.open);
-        if (det.open) for (const p of secPlots) p.setSize({ width: chartWidth(body), height: 180 });
+        if (det.open) fit(secPlots);
       });
     }
     return plots;
@@ -281,6 +286,9 @@
   // for percentages).
   function capSeries(set, idx) {
     const pick = (list) => ({ series: list.map((i) => set.series[i]), idx: list, values: list.map((i) => set.values[i]), others: 0 });
+    // a label set with no value in the range (a pool that is gone) is left out
+    const withData = idx.filter((i) => set.values[i].some((v) => v != null));
+    if (withData.length) idx = withData;
     if (idx.length <= MAX_SERIES) return pick(idx);
     const peak = (i) => set.values[i].reduce((m, v) => (v != null && v > m ? v : m), -Infinity);
     const ranked = [...idx].sort((a, b) => peak(b) - peak(a));
@@ -324,7 +332,7 @@
     return out;
   }
 
-  fbmon.charts = { draw: drawCharts, queryAll, width: chartWidth, order: chartOrder };
+  fbmon.charts = { draw: drawCharts, queryAll, width: chartWidth, order: chartOrder, fit };
 
   // chartOrder puts the bottleneck signals first, then the rest by name.
   function chartOrder(names) {
@@ -431,7 +439,7 @@
       state.timer = setInterval(() => { if (state && state.live && auto.checked) load(); }, 10000);
       state.onResize = () => {
         if (!state) return;
-        for (const p of state.plots) p.setSize({ width: chartWidth(state.charts), height: 180 });
+        fit(state.plots);
       };
       window.addEventListener("resize", state.onResize);
       // A new mark, or an incident opening, shows at once.

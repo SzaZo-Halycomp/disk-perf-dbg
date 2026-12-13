@@ -1,6 +1,6 @@
 # Status: szazo
 
-- **Updated:** 2026-12-13 13:29 on k3s-1
+- **Updated:** 2026-12-13 13:40 on k3s-1
 - **Branch:** wip/szazo/m8-platform
 - **Last session note:** team/sessions/2026-12/2026-12-13-szazo-m8-platform.md
 
@@ -10,12 +10,11 @@
 
 ## Next
 
-1. Open http://192.168.201.81:18080/#disks and #timeline on k3s-1 (`make test-up` if down) and check the pages look right.
-2. On k3s-1: `sudo udevadm trigger --subsystem-match=block`; then on the Disks page tick sdc's real ID, untick `dev-sdc`, save. Or, if sdc is to go, check `zpool status backuppool` first.
-3. After the copy: `zpool clear backuppool`, scrub; see whether R12 reports new checksum errors (USB hub suspected).
-4. Merge PR #10 (szazo).
-5. M8 acceptance on TrueNAS (SPEC §11.1, steps in `2026-12-12-szazo-m8-platform.md`) with the new `truenas-full.yml` (`/dev:/host/dev:ro`, `device_cgroup_rules`, `/dev/zfs`); check `b *:* r` and `smartctl -d sat` there (SPEC §13).
-6. Later: M7 await weighting; M6 follow-ups; delete old remote wip branches (ask first); M9.
+1. On k3s-1: `sudo udevadm trigger --subsystem-match=block`; then on the Disks page tick sdc's real ID, untick `dev-sdc`, save. Or, if sdc is to go, check `zpool status backuppool` first.
+2. After the copy: `zpool clear backuppool`, scrub; see whether R12 reports new checksum errors (USB hub suspected).
+3. Merge PR #10 (szazo).
+4. M8 acceptance on TrueNAS (SPEC §11.1, steps in `2026-12-12-szazo-m8-platform.md`) with the new `truenas-full.yml` (`/dev:/host/dev:ro`, `device_cgroup_rules`, `/dev/zfs`); check `b *:* r` and `smartctl -d sat` there (SPEC §13).
+5. Later: M7 await weighting; M6 follow-ups; delete old remote wip branches (ask first); M9.
 
 ## Blocked / waiting
 
@@ -23,6 +22,7 @@
 
 ## Done recently
 
+- 2026-12-13: Disks page and timeline checked in headless Chrome; timeline now two columns on wide screens, empty series (gone pools) hidden, disk names fit.
 - 2026-12-13 (PR #10): disks by stable by-id ID (ADR 005): `disks.watch` in fbmon.yaml (first start saved all 7), Disks page, `disk=<name>` labels follow a disk across sdX changes, container reads host /dev ro with `b *:* r`. `usb-` IDs are shared by enclosure bays, never matched. k3s-1 sdc lost its by-id links but still writes in backuppool (`dev-sdc`).
 - 2026-12-13 (PR #10): truenas-jobs closes jobs that drop out of the newest list (R9 blamed a 5-day-old scrub); zfs pool health (ADR 004), write throttle, `nic.*`; rules R12, R13; timeline in sections. Live: R13 eno1 99 %, R12 checksum errors on sdd/sde/sdf.
 - 2026-12-12: TrueNAS deployment steps for M8 acceptance worked out; no code changes.
