@@ -13,6 +13,7 @@ services:
       - /dev/sdd:/dev/sdd:r
       - /dev/nvme0n1:/dev/nvme0n1:r
       - /dev/nvme1n1:/dev/nvme1n1:r
+      - /dev/zfs:/dev/zfs               # for zfs pool health: fbmon only runs `zpool status` (ADR 004)
     # privileged: true                # simpler alternative to cap_add + devices
     environment:
       TZ: Europe/Budapest

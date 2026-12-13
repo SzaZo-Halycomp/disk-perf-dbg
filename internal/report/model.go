@@ -123,6 +123,7 @@ type CommitStats struct {
 // PlatformRep is the NAS side: ZFS, SMART, containers, TrueNAS jobs.
 type PlatformRep struct {
 	Pools      []PoolRow      `json:"zfs_pools,omitempty"`
+	Devices    []VdevRow      `json:"zfs_devices,omitempty"`
 	ARCHitPct  Stat           `json:"zfs_arc_hit_pct"`
 	ARCSizeMB  Stat           `json:"zfs_arc_size_mb"`
 	SMART      []SmartRow     `json:"smart,omitempty"`
@@ -141,6 +142,22 @@ type PoolRow struct {
 }
 
 // SmartRow is one disk's newest SMART reading up to the end of the range.
+// VdevRow is one pool device's state and error counters at the end of the
+// range (zpool status: since import or zpool clear); New* grew in the range.
+type VdevRow struct {
+	Pool     string `json:"pool"`
+	Vdev     string `json:"device"`
+	State    string `json:"state"`
+	Read     int64  `json:"read_errors"`
+	Write    int64  `json:"write_errors"`
+	Checksum int64  `json:"checksum_errors"`
+	SlowIOs  int64  `json:"slow_ios"`
+	NewErrs  int64  `json:"new_errors_in_range"`
+}
+
+// Errors is read + write + checksum errors.
+func (v VdevRow) Errors() int64 { return v.Read + v.Write + v.Checksum }
+
 type SmartRow struct {
 	Dev         string   `json:"dev"`
 	State       string   `json:"state"`
@@ -351,8 +368,15 @@ func clients(ctx context.Context, d *Data, from, to int64) []string {
 
 func (c *collector) system() System {
 	var sys System
+	pools := c.pools()
 	for _, r := range c.rows("config_change", `SELECT key, new, MAX(ts) AS ts FROM config_change WHERE ts <= ?
 		GROUP BY key ORDER BY key`, c.to) {
+		if rest, ok := strings.CutPrefix(txt(r["key"]), "zfs pool "); ok {
+			pool, _, _ := strings.Cut(rest, " ")
+			if !pools[pool] {
+				continue // a pool that was gone (or not yet there) in the range
+			}
+		}
 		sys.Config = append(sys.Config, KV{Key: txt(r["key"]), Value: c.anon.Text(txt(r["new"])), Since: i64(r["ts"])})
 	}
 	if ss := c.series("fb.db_size_mb"); len(ss) > 0 {
@@ -458,6 +482,55 @@ func (c *collector) commits() CommitStats {
 	return cs
 }
 
+// pools are the ZFS pools seen in the range: synced a txg, or reported by
+// zpool status.
+func (c *collector) pools() map[string]bool {
+	out := map[string]bool{}
+	for _, r := range c.rows("zfs_txg", `SELECT DISTINCT pool FROM zfs_txg WHERE ts BETWEEN ? AND ?`, c.from, c.to) {
+		out[txt(r["pool"])] = true
+	}
+	for _, s := range c.series("zfs.pool_errors") {
+		out[s.Label("pool")] = true
+	}
+	return out
+}
+
+// devices is each pool device's last zpool status row up to the end of the
+// range, with how much its errors grew in the range.
+func (c *collector) devices() []VdevRow {
+	pools := c.pools()
+	last := func(at int64) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, r := range c.rows("zfs_vdev", `SELECT v.* FROM zfs_vdev v WHERE v.ts = (SELECT MAX(ts) FROM zfs_vdev
+			WHERE pool = v.pool AND vdev = v.vdev AND ts <= ?)`, at) {
+			out[txt(r["pool"])+"/"+txt(r["vdev"])] = r
+		}
+		return out
+	}
+	before := last(c.from - 1)
+	var out []VdevRow
+	for key, r := range last(c.to) {
+		if !pools[txt(r["pool"])] {
+			continue
+		}
+		v := VdevRow{Pool: txt(r["pool"]), Vdev: txt(r["vdev"]), State: txt(r["state"]), Read: i64(r["read_errors"]),
+			Write: i64(r["write_errors"]), Checksum: i64(r["checksum_errors"]), SlowIOs: i64(r["slow_ios"])}
+		// a device first seen in the range (fbmon started) has no new errors:
+		// its counts may be years old
+		if b, ok := before[key]; ok {
+			v.NewErrs = max(0, v.Errors()-(i64(b["read_errors"])+i64(b["write_errors"])+i64(b["checksum_errors"])))
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Pool != out[j].Pool {
+			return out[i].Pool < out[j].Pool
+		}
+		return out[i].Vdev < out[j].Vdev
+	})
+	return out
+}
+
 func (c *collector) platform() PlatformRep {
 	var p PlatformRep
 	byPool := map[string][]float64{}
@@ -474,6 +547,7 @@ func (c *collector) platform() PlatformRep {
 			SlowTxgs: s.Above(2000), DirtyMaxMB: round2(dirty[pool])})
 	}
 	sort.Slice(p.Pools, func(i, j int) bool { return p.Pools[i].Pool < p.Pools[j].Pool })
+	p.Devices = c.devices()
 	p.ARCHitPct = statOf(c.series("zfs.arc_hit_pct"))
 	p.ARCSizeMB = statOf(c.series("zfs.arc_size_mb"))
 

@@ -154,7 +154,12 @@ func TestReportPlatformSection(t *testing.T) {
 	f.series("cgroup", "cg.cpu_pct", "%", fbdev, 300, 10, 80, 95, 60)
 	f.exec(`INSERT INTO truenas_job(ts_start, ts_end, job_id, method, description, state, heavy)
 		VALUES (?, NULL, 'pool:tank:scrub:1', 'pool.scan.scrub', 'scrub of pool tank', 'SCANNING', 1)`, f.at(100))
-	files, _ := buildZip(t, f, false)
+	f.exec(`INSERT INTO zfs_vdev(ts, pool, vdev, state, read_errors, write_errors, checksum_errors, slow_ios, leaf)
+		VALUES (?, 'tank', 'sdd', 'ONLINE', 0, 0, 2, 0, 1)`, f.at(-60))
+	// a test pool destroyed days ago: not part of this range's system facts
+	f.exec(`INSERT INTO config_change(ts, module, key, old, new) VALUES (?, 'zfs', 'zfs pool fbmontest state', '', 'ONLINE')`, f.at(-86400))
+	f.exec(`INSERT INTO config_change(ts, module, key, old, new) VALUES (?, 'zfs', 'zfs pool tank state', '', 'ONLINE')`, f.at(-86400))
+	files, rep := buildZip(t, f, false)
 	var html, md string
 	for name, body := range files {
 		switch {
@@ -165,12 +170,19 @@ func TestReportPlatformSection(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"NAS: ZFS, disk health, containers, jobs", "tank", "WDC WD40EFRX-68N32N0", "fb-dev",
-		"scrub of pool tank"} {
+		"scrub of pool tank", "zfs pool tank state"} {
 		if !strings.Contains(html, want) || !strings.Contains(md, want) {
 			t.Errorf("%q missing (html %v, md %v)", want, strings.Contains(html, want), strings.Contains(md, want))
 		}
 	}
 	if strings.Contains(md, "%!") || strings.Contains(html, "%!") {
 		t.Error("format verb error in the output")
+	}
+	if strings.Contains(md, "fbmontest") {
+		t.Error("a pool not seen in the range is listed")
+	}
+	if !strings.Contains(md, "pool tank device sdd: ONLINE, errors read 0 / write 0 / checksum 2") ||
+		!strings.Contains(html, "<td>sdd</td>") {
+		t.Errorf("device table missing (report %d)", rep.ID)
 	}
 }

@@ -154,10 +154,14 @@ code { font-size: 12px; }
 {{range .R.Firebird.LogTop}}<tr><td>{{.Severity}}</td><td>{{.Message}}</td><td class="n">{{.Count}}</td><td>{{$.T .Last}}</td></tr>{{end}}
 </table>{{end}}
 
-{{with .R.Platform}}{{if or .Pools .SMART .Containers .Jobs .ARCSizeMB.N}}
+{{with .R.Platform}}{{if or .Pools .Devices .SMART .Containers .Jobs .ARCSizeMB.N}}
 <h2>NAS: ZFS, disk health, containers, jobs</h2>
 {{if .Pools}}<table><tr><th>Pool</th><th class="n">txgs</th><th class="n">sync p95</th><th class="n">sync max</th><th class="n">txgs over 2 s</th><th class="n">dirty max</th></tr>
 {{range .Pools}}<tr><td>{{.Pool}}</td><td class="n">{{.Txgs}}</td><td class="n">{{val .SyncP95Ms "ms"}}</td><td class="n">{{val .SyncMaxMs "ms"}}</td><td class="n">{{.SlowTxgs}}</td><td class="n">{{val .DirtyMaxMB "MiB"}}</td></tr>{{end}}
+</table>{{end}}
+{{if .Devices}}<h3>Pool devices (zpool status)</h3>
+<table><tr><th>Pool</th><th>Device</th><th>State</th><th class="n">read err.</th><th class="n">write err.</th><th class="n">checksum err.</th><th class="n">slow I/Os</th><th class="n">new in range</th></tr>
+{{range .Devices}}<tr><td>{{.Pool}}</td><td>{{.Vdev}}</td><td>{{if ne .State "ONLINE"}}<strong>{{.State}}</strong>{{else}}{{.State}}{{end}}</td><td class="n">{{.Read}}</td><td class="n">{{.Write}}</td><td class="n">{{if .Checksum}}<strong>{{.Checksum}}</strong>{{else}}0{{end}}</td><td class="n">{{.SlowIOs}}</td><td class="n">{{.NewErrs}}</td></tr>{{end}}
 </table>{{end}}
 {{if .ARCSizeMB.N}}<p>ZFS ARC: size {{stat .ARCSizeMB "MiB"}}; hit ratio {{stat .ARCHitPct "%"}}.</p>{{end}}
 {{if .SMART}}<h3>SMART</h3>

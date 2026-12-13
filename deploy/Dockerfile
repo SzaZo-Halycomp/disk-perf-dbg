@@ -15,7 +15,8 @@ RUN CGO_ENABLED=0 go build -trimpath \
 
 FROM alpine:3
 # smartmontools: the smart module (M8) calls smartctl.
-RUN apk add --no-cache ca-certificates smartmontools
+# zfs: the zfs module runs `zpool status` for pool health (ADR 004).
+RUN apk add --no-cache ca-certificates smartmontools zfs
 COPY --from=build /out/fbmon /usr/local/bin/fbmon
 COPY deploy/fbmon.example.yaml /etc/fbmon/fbmon.example.yaml
 ENV FBMON_CONFIG=/config/fbmon.yaml

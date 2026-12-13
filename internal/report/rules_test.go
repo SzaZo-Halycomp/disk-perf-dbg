@@ -44,12 +44,19 @@ func (f *fx) baseline() {
 	f.flat("truenas-jobs", "truenas.heavy_jobs_running", "", nil, 0, n, step)
 	f.exec(`INSERT INTO zfs_txg(ts, pool, txg, ndirty, stime_ms) VALUES (?, 'tank', 100, 1048576, 150)`, f.at(300))
 	f.exec(`INSERT INTO smart_snapshot(ts, dev, state, model, smr, load_cycles_h) VALUES (?, 'sdb', 'ok', 'WDC WD40EFRX-68N32N0', 0, 2)`, f.at(1))
+	f.flat("zfs", "zfs.pool_errors", "", tank, 0, 11, 60)
+	for _, d := range []string{"sdb", "sdc"} {
+		f.exec(`INSERT INTO zfs_vdev(ts, pool, vdev, state, read_errors, write_errors, checksum_errors, slow_ios, leaf)
+			VALUES (?, 'tank', ?, 'ONLINE', 0, 0, 0, 0, 1)`, f.at(-3600), d)
+	}
+	f.flat("host", "nic.util_pct", "%", eno1, 20, n, step)
 }
 
 var (
 	fbdev = map[string]string{"container": "fb-dev"}
 	tank  = map[string]string{"pool": "tank"}
 	sdb   = map[string]string{"dev": "sdb"}
+	eno1  = map[string]string{"iface": "eno1"}
 )
 
 func TestQuietRangeHasNoTopVerdict(t *testing.T) {
@@ -64,7 +71,7 @@ func TestQuietRangeHasNoTopVerdict(t *testing.T) {
 			t.Errorf("%s fired: %s %+v", v.Rule, v.Summary, v.Evidence)
 		}
 	}
-	for _, id := range []string{"R6", "R8", "R9", "R11"} {
+	for _, id := range []string{"R6", "R8", "R9", "R11", "R12", "R13"} {
 		if v := verdict(res, id); v.Status != StatusNotFired {
 			t.Errorf("%s %+v", id, v)
 		}
@@ -437,5 +444,87 @@ func TestNotEvaluatedWithoutModules(t *testing.T) {
 		if v.Status != StatusNotEvaluated {
 			t.Errorf("%s: %s %q", v.Rule, v.Status, v.Summary)
 		}
+	}
+}
+
+// R8 names the write throttle: dirty data hit its maximum, writers stopped.
+func TestR8WriteThrottle(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	f.series("fb-probe", "fbprobe.commit_ms", "ms", nil, 305, 10, 4200, 8100)
+	f.exec(`INSERT INTO zfs_txg(ts, pool, txg, ndirty, stime_ms) VALUES (?, 'tank', 101, 734003200, 7300)`, f.at(318))
+	f.flat("zfs", "zfs.tx_delayed_s", "/s", nil, 0, 61, 10)
+	f.series("zfs", "zfs.tx_over_max_s", "/s", nil, 310, 10, 0, 40, 0)
+	v := verdict(f.eval(600), "R8")
+	var text string
+	for _, ev := range v.Evidence {
+		if strings.HasPrefix(ev.Metric, "zfs.tx_over_max_s") {
+			text = ev.Text
+		}
+	}
+	if !v.Fired() || !strings.Contains(text, "writes stopped") {
+		t.Errorf("R8 %+v", v)
+	}
+}
+
+// Recorded on k3s-1 (2026-12-13): a raidz2 whose last scrub repaired 176K,
+// three disks with checksum errors; one more error during the range.
+func TestR12PoolHealth(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	for d, n := range map[string]int{"sdd": 2, "sde": 1, "sdf": 1} {
+		f.exec(`INSERT INTO zfs_vdev(ts, pool, vdev, state, read_errors, write_errors, checksum_errors, slow_ios, leaf)
+			VALUES (?, 'tank', ?, 'ONLINE', 0, 0, ?, 0, 1)`, f.at(-600), d, n)
+	}
+	f.exec(`INSERT INTO zfs_vdev(ts, pool, vdev, state, read_errors, write_errors, checksum_errors, slow_ios, leaf)
+		VALUES (?, 'tank', 'sdd', 'ONLINE', 0, 0, 3, 0, 1)`, f.at(200))
+	f.exec(`INSERT INTO config_change(ts, module, key, old, new) VALUES (?, 'zfs', 'zfs pool tank scan', '',
+		'scrub finished 2026-12-13 01:29 UTC: repaired 176 KiB, 0 errors')`, f.at(-600))
+	res := f.eval(600)
+	v := verdict(res, "R12")
+	if !v.Fired() || v.Confidence != 0.8 || !strings.Contains(v.Summary, "tank/sdd +1") ||
+		!strings.Contains(v.Summary, "tank/sde 1") {
+		t.Fatalf("R12 %+v", v)
+	}
+	if len(v.Evidence) != 4 || !strings.Contains(v.Evidence[3].Text, "repaired 176 KiB") {
+		t.Errorf("evidence %+v", v.Evidence)
+	}
+	if res.Top != nil {
+		t.Errorf("a finding is not a top verdict: %+v", *res.Top)
+	}
+	// a faulted disk
+	f.exec(`INSERT INTO zfs_vdev(ts, pool, vdev, state, read_errors, write_errors, checksum_errors, slow_ios, leaf)
+		VALUES (?, 'tank', 'sdc', 'FAULTED', 12, 0, 0, 3, 1)`, f.at(400))
+	if v := verdict(f.eval(600), "R12"); !v.Fired() || v.Confidence != 0.9 || !strings.Contains(v.Summary, "tank/sdc FAULTED") ||
+		!strings.Contains(v.Summary, "slow I/Os") {
+		t.Errorf("R12 faulted %+v", v)
+	}
+}
+
+func TestR12WithoutZpool(t *testing.T) {
+	f := newFx(t)
+	f.flat("zfs", "zfs.txg_sync_max_ms", "ms", tank, 120, 61, 10)
+	if v := verdict(f.eval(600), "R12"); v.Fired() || !strings.Contains(v.Summary, "zpool status") {
+		t.Errorf("R12 %+v", v)
+	}
+}
+
+// Recorded on k3s-1 (2026-12-13): a copy filled the 1 Gbit/s link.
+func TestR13LinkSaturated(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	f.series("host", "nic.util_pct", "%", eno1, 300, 10, 99, 98.8, 99.1, 97, 99)
+	f.series("host", "nic.rx_mbit_s", "Mbit/s", eno1, 300, 10, 988, 985, 990)
+	f.series("host", "nic.tx_mbit_s", "Mbit/s", eno1, 300, 10, 2, 3, 2)
+	v := verdict(f.eval(600), "R13")
+	if !v.Fired() || !strings.Contains(v.Summary, "eno1 (receiving, 5 of") {
+		t.Errorf("R13 %+v", v)
+	}
+	// one busy sample is no saturation
+	g := newFx(t)
+	g.baseline()
+	g.series("host", "nic.util_pct", "%", eno1, 300, 10, 99)
+	if v := verdict(g.eval(600), "R13"); v.Fired() {
+		t.Errorf("R13 on one sample %+v", v)
 	}
 }

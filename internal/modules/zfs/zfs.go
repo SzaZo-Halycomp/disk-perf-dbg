@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -37,18 +38,50 @@ type Module struct {
 	havePrev bool
 	lastTxg  map[string]uint64 // pool → newest txg recorded
 	state    map[string]string // pool → state last recorded
+
+	prevTx   dmuTx
+	havePrevTx bool
+
+	// pool health (health.go): zpool is the binary, "" when health is off
+	zpool      string
+	zpoolRun   func(ctx context.Context) ([]byte, error) // tests replace it
+	healthAt   time.Time
+	healthErr  string            // last error, logged once
+	vdevSeen   map[string]Vdev   // pool/vdev → last recorded
+	poolText   map[string]string // pool+" scan"/" status" → last recorded
 }
 
 // New returns the zfs module.
 func New(cfg *core.Config) *Module {
 	mc, _ := cfg.Module("zfs")
-	return &Module{proc: cfg.Host.Proc, slowMs: float64(mc.Int("slow_txg_ms", 2000)), rawNow: monotonicRaw}
+	m := &Module{proc: cfg.Host.Proc, slowMs: float64(mc.Int("slow_txg_ms", 2000)), rawNow: monotonicRaw}
+	if mc.Bool("pool_health", true) {
+		if bin, err := exec.LookPath(mc.String("zpool", "zpool")); err == nil {
+			if _, err := os.Stat(mc.String("zfs_device", "/dev/zfs")); err == nil {
+				m.zpool = bin
+			}
+		}
+	}
+	m.zpoolRun = func(ctx context.Context) ([]byte, error) { return runZpool(ctx, m.zpool) }
+	return m
 }
 
 func (*Module) Name() string  { return "zfs" }
 func (*Module) Group() string { return "storage" }
 
 var eventTables = []store.EventTable{{
+	ID: "zfs-vdev", Title: "ZFS devices", Table: "zfs_vdev", TSCol: "ts",
+	Columns: []store.EventColumn{
+		{Name: "ts", Title: "Seen", Type: "time"},
+		{Name: "pool", Title: "Pool", Type: "text"},
+		{Name: "vdev", Title: "Device", Type: "text"},
+		{Name: "state", Title: "State", Type: "text"},
+		{Name: "read_errors", Title: "Read err", Type: "number"},
+		{Name: "write_errors", Title: "Write err", Type: "number"},
+		{Name: "checksum_errors", Title: "Cksum err", Type: "number"},
+		{Name: "slow_ios", Title: "Slow I/O", Type: "number"},
+	},
+}, {
 	ID: "zfs-txg", Title: "ZFS txg", Table: "zfs_txg", TSCol: "ts",
 	Columns: []store.EventColumn{
 		{Name: "ts", Title: "Synced", Type: "time"},
@@ -69,13 +102,18 @@ func (*Module) Describe() core.ModuleInfo {
 	return core.ModuleInfo{
 		Title: "ZFS",
 		Description: "ARC size and hit ratio; per pool every transaction group (txg) with its open, quiesce, " +
-			"wait and sync times and dirty data, and the pool state, from /proc/spl/kstat/zfs.",
+			"wait and sync times and dirty data, and the pool state, from /proc/spl/kstat/zfs; the write " +
+			"throttle; with zpool and /dev/zfs also per-device errors and the last scrub (zpool status, each minute).",
 		Metrics: []core.MetricInfo{
 			{Name: "zfs.arc_size_mb", Unit: "MiB"}, {Name: "zfs.arc_target_mb", Unit: "MiB"},
 			{Name: "zfs.arc_hit_pct", Unit: "%", Description: "ARC hits / (hits + misses) in the interval"},
 			{Name: "zfs.txg_sync_max_ms", Unit: "ms", Description: lbl + "; longest sync of the txgs that finished in the interval"},
 			{Name: "zfs.txg_dirty_max_mb", Unit: "MiB", Description: lbl + "; most dirty data of those txgs"},
 			{Name: "zfs.txg_per_min", Unit: "/min", Description: lbl},
+			{Name: "zfs.tx_delayed_s", Unit: "/s", Description: "writes ZFS slowed down because dirty data grew (write throttle)"},
+			{Name: "zfs.tx_over_max_s", Unit: "/s", Description: "writes that stopped until a txg synced: dirty data at zfs_dirty_data_max"},
+			{Name: "zfs.pool_errors", Description: lbl + "; read + write + checksum errors of its devices (zpool status)"},
+			{Name: "zfs.pool_slow_ios", Description: lbl + "; I/Os slower than zio_slow_io_ms (30 s) on its devices"},
 		},
 		EventTables:     eventTables,
 		DefaultLight:    30 * time.Second,
@@ -89,6 +127,10 @@ func (*Module) Migrations() []string {
 			otime_ms REAL, qtime_ms REAL, wtime_ms REAL, stime_ms REAL, run_id INTEGER, incident_id INTEGER)`,
 		`CREATE INDEX zfs_txg_ts ON zfs_txg(ts)`,
 		fbheader.ConfigChangeMigration,
+		`CREATE TABLE zfs_vdev (ts INTEGER NOT NULL, pool TEXT NOT NULL, vdev TEXT NOT NULL, state TEXT,
+			read_errors INTEGER, write_errors INTEGER, checksum_errors INTEGER, slow_ios INTEGER, leaf INTEGER,
+			run_id INTEGER, incident_id INTEGER)`,
+		`CREATE INDEX zfs_vdev_ts ON zfs_vdev(ts)`,
 	}
 }
 
@@ -107,6 +149,13 @@ func (m *Module) Start(_ context.Context, env core.ModuleEnv) error {
 	m.havePrev = false
 	m.lastTxg = map[string]uint64{}
 	m.state = map[string]string{}
+	m.havePrevTx = false
+	m.healthAt = time.Time{}
+	m.vdevSeen = map[string]Vdev{}
+	m.poolText = map[string]string{}
+	if m.zpool == "" {
+		env.Logger.Info("zfs pool health off: no zpool binary or /dev/zfs (devices: /dev/zfs)")
+	}
 	return nil
 }
 
@@ -149,7 +198,7 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 		if b, err := os.ReadFile(filepath.Join(dir, "state")); err == nil {
 			st := strings.TrimSpace(string(b))
 			if old, seen := m.state[pool]; !seen || old != st {
-				changes = append(changes, change{pool, m.state[pool], st})
+				changes = append(changes, change{pool + " state", m.state[pool], st})
 			}
 		}
 		txgs, err := ReadTxgs(filepath.Join(dir, "txgs"))
@@ -204,10 +253,53 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 			add("zfs.txg_per_min", "/min", float64(n)/interval.Minutes(), lbl)
 		}
 	}
+	if tx, err := readDmuTx(filepath.Join(m.kstat(), "dmu_tx")); err == nil {
+		if m.havePrevTx && interval > 0 && tx.delay >= m.prevTx.delay && tx.overMax >= m.prevTx.overMax {
+			sec := interval.Seconds()
+			add("zfs.tx_delayed_s", "/s", float64(tx.delay-m.prevTx.delay+tx.throttle-m.prevTx.throttle)/sec, nil)
+			add("zfs.tx_over_max_s", "/s", float64(tx.overMax-m.prevTx.overMax)/sec, nil)
+		}
+		m.prevTx, m.havePrevTx = tx, true
+	}
 	m.prevARC, m.prevAt, m.havePrev = a, now, true
 
+	var vdevRows []vdevRow
+	if m.zpool != "" && now.Sub(m.healthAt) >= healthEvery {
+		m.healthAt = now
+		pools, err := m.health(ctx)
+		if err != nil {
+			if e := err.Error(); e != m.healthErr {
+				m.healthErr = e
+				m.env.Logger.Warn("zfs pool health unreadable", "err", err)
+			}
+		} else {
+			m.healthErr = ""
+			for _, p := range pools {
+				lbl := map[string]string{"pool": p.Name}
+				var errs, slow uint64
+				for _, v := range p.Vdevs {
+					if v.Leaf {
+						errs += v.Errors()
+						slow += v.SlowIO
+					}
+					key := p.Name + "/" + v.Name
+					if old, seen := m.vdevSeen[key]; !seen || old != v {
+						vdevRows = append(vdevRows, vdevRow{p.Name, v})
+					}
+				}
+				add("zfs.pool_errors", "", float64(errs), lbl)
+				add("zfs.pool_slow_ios", "", float64(slow), lbl)
+				for k, txt := range map[string]string{"scan": p.Scan.Summary(), "status": statusText(p)} {
+					if old, seen := m.poolText[p.Name+" "+k]; (!seen && txt != "") || (seen && old != txt) {
+						changes = append(changes, change{p.Name + " " + k, old, txt})
+					}
+				}
+			}
+		}
+	}
+
 	var runID any
-	if len(rows) > 0 || len(changes) > 0 {
+	if len(rows) > 0 || len(changes) > 0 || len(vdevRows) > 0 {
 		if id := m.env.Store.ActiveRunID(ctx); id != 0 {
 			runID = id
 		}
@@ -228,7 +320,15 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 		}
 		for _, c := range changes {
 			if _, err := b.Tx().ExecContext(ctx, `INSERT INTO config_change(ts, module, key, old, new, run_id)
-				VALUES (?, 'zfs', ?, ?, ?, ?)`, ts, "zfs pool "+c.pool+" state", c.old, c.new, runID); err != nil {
+				VALUES (?, 'zfs', ?, ?, ?, ?)`, ts, "zfs pool "+c.pool, c.old, c.new, runID); err != nil {
+				return err
+			}
+		}
+		for _, r := range vdevRows {
+			v := r.v
+			if _, err := b.Tx().ExecContext(ctx, `INSERT INTO zfs_vdev(ts, pool, vdev, state, read_errors, write_errors,
+				checksum_errors, slow_ios, leaf, run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				ts, r.pool, v.Name, v.State, v.Read, v.Write, v.Checksum, v.SlowIO, v.Leaf, runID); err != nil {
 				return err
 			}
 		}
@@ -238,9 +338,37 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 		return err
 	}
 	for _, c := range changes {
-		m.state[c.pool] = c.new
+		if pool, ok := strings.CutSuffix(c.pool, " state"); ok {
+			m.state[pool] = c.new
+		} else {
+			m.poolText[c.pool] = c.new
+		}
+	}
+	for _, r := range vdevRows {
+		m.vdevSeen[r.pool+"/"+r.v.Name] = r.v
 	}
 	return nil
+}
+
+type vdevRow struct {
+	pool string
+	v    Vdev
+}
+
+func (m *Module) health(ctx context.Context) ([]PoolHealth, error) {
+	b, err := m.zpoolRun(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ParseZpoolStatus(b)
+}
+
+// statusText is zpool's status line for a pool that needs attention.
+func statusText(p PoolHealth) string {
+	if p.Status == "" {
+		return ""
+	}
+	return p.MsgID + ": " + p.Status
 }
 
 func ms(ns uint64) float64 { return float64(ns) / 1e6 }
@@ -269,34 +397,32 @@ func (m *Module) pools() []string {
 type arc struct{ size, c, hits, misses uint64 }
 
 func readARC(path string) (arc, error) {
-	f, err := os.Open(path)
+	kv, err := readKstat(path)
 	if err != nil {
 		return arc{}, err
 	}
+	return arc{size: kv["size"], c: kv["c"], hits: kv["hits"], misses: kv["misses"]}, nil
+}
+
+// readKstat reads a named kstat ("name type value" lines) into a map.
+func readKstat(path string) (map[string]uint64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
 	defer f.Close()
-	var a arc
+	kv := map[string]uint64{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		fl := strings.Fields(sc.Text())
 		if len(fl) != 3 {
 			continue
 		}
-		v, err := strconv.ParseUint(fl[2], 10, 64)
-		if err != nil {
-			continue
-		}
-		switch fl[0] {
-		case "size":
-			a.size = v
-		case "c":
-			a.c = v
-		case "hits":
-			a.hits = v
-		case "misses":
-			a.misses = v
+		if v, err := strconv.ParseUint(fl[2], 10, 64); err == nil {
+			kv[fl[0]] = v
 		}
 	}
-	return a, sc.Err()
+	return kv, sc.Err()
 }
 
 // Txg is one row of a pool's txgs kstat (times in ns).

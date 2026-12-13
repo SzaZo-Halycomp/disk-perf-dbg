@@ -9,3 +9,4 @@ Every doc in this repo is listed here. When you add a file under `docs/`, add a 
 | [decisions/001-adopt-team-workflow.md](decisions/001-adopt-team-workflow.md) | We use the team workflow | Wondering why the rules exist |
 | [decisions/002-trace-over-services-api.md](decisions/002-trace-over-services-api.md) | fb-trace uses the Services API instead of docker exec fbtracemgr | Changing how the trace session is run |
 | [decisions/003-central-report-rules.md](decisions/003-central-report-rules.md) | Report rules and sections live in `internal/report`, not in modules | Adding a verdict rule or a report section |
+| [decisions/004-zpool-status-for-pool-health.md](decisions/004-zpool-status-for-pool-health.md) | The image ships `zpool`; the zfs module reads pool health from `zpool status -j` via `/dev/zfs` | Changing how ZFS health is read, or the image's tools |

@@ -104,6 +104,7 @@ test-up: image
 	docker run -d --name fbmon-test --restart unless-stopped \
 	  --network host --pid host --cap-add NET_RAW --cap-add NET_ADMIN --cap-add SYS_ADMIN \
 	  --cap-add SYS_RAWIO $(foreach d,$(TEST_DISKS),--device /dev/$(d):/dev/$(d):r) \
+	  $(if $(wildcard /dev/zfs),--device /dev/zfs) \
 	  $(if $(wildcard deploy/dev/truenas.env),--env-file deploy/dev/truenas.env) \
 	  -e FBMON_LISTEN=$(TEST_BIND):$(TEST_PORT) -e FB_PASSWORD=$(FB_TEST_PASSWORD) \
 	  -v /var/run/docker.sock:/var/run/docker.sock:ro \

@@ -1,5 +1,6 @@
-// Package host measures CPU, load, memory/swap and PSI (SPEC §5.1) from the
-// host's /proc, mounted at host.proc (default /host/proc).
+// Package host measures CPU, load, memory/swap, PSI and network interface
+// throughput (SPEC §5.1) from the host's /proc, mounted at host.proc
+// (default /host/proc), and link speeds from host.sys.
 package host
 
 import (
@@ -22,18 +23,19 @@ var psiResources = []string{"cpu", "io", "memory"}
 
 // Module is the host module.
 type Module struct {
-	proc string
-	env  core.ModuleEnv
+	proc, sys string
+	env       core.ModuleEnv
 
 	prevCPU  cpuTimes
 	prevPSI  map[string]psiTotals // by resource
 	prevAt   time.Time
 	havePrev bool
 	psiOK    bool
+	prevNIC  map[string]nicCounters
 }
 
 // New returns the host module reading the /proc configured in cfg.
-func New(cfg *core.Config) *Module { return &Module{proc: cfg.Host.Proc} }
+func New(cfg *core.Config) *Module { return &Module{proc: cfg.Host.Proc, sys: cfg.Host.Sys} }
 
 func (*Module) Name() string  { return "host" }
 func (*Module) Group() string { return "host" }
@@ -41,7 +43,8 @@ func (*Module) Group() string { return "host" }
 func (*Module) Describe() core.ModuleInfo {
 	return core.ModuleInfo{
 		Title:       "Host",
-		Description: "CPU (user/system/iowait/steal), load, memory/swap and PSI pressure from /proc.",
+		Description: "CPU (user/system/iowait/steal), load, memory/swap and PSI pressure from /proc; " +
+			"throughput of the physical network interfaces against their link speed (/sys).",
 		Metrics: []core.MetricInfo{
 			{Name: "cpu.user_pct", Unit: "%"}, {Name: "cpu.system_pct", Unit: "%"},
 			{Name: "cpu.iowait_pct", Unit: "%"}, {Name: "cpu.steal_pct", Unit: "%"},
@@ -52,6 +55,10 @@ func (*Module) Describe() core.ModuleInfo {
 			{Name: "psi.full_avg10", Unit: "%", Description: "label resource=cpu|io|memory"},
 			{Name: "psi.some_pct", Unit: "%", Description: "share of the interval with some task stalled (from total)"},
 			{Name: "psi.full_pct", Unit: "%", Description: "share of the interval with all tasks stalled (from total)"},
+			{Name: "nic.rx_mbit_s", Unit: "Mbit/s", Description: "label iface; received"},
+			{Name: "nic.tx_mbit_s", Unit: "Mbit/s", Description: "label iface; sent"},
+			{Name: "nic.util_pct", Unit: "%", Description: "label iface; the busier direction against the link speed"},
+			{Name: "nic.drops_s", Unit: "/s", Description: "label iface; packets dropped (receive + send)"},
 		},
 		DefaultLight:    30 * time.Second,
 		DefaultDetailed: 5 * time.Second,
@@ -75,6 +82,7 @@ func (m *Module) Start(_ context.Context, env core.ModuleEnv) error {
 	m.env = env
 	m.havePrev = false
 	m.prevPSI = nil
+	m.prevNIC = nil
 	_, err := os.Stat(filepath.Join(m.proc, "pressure", "io"))
 	m.psiOK = err == nil
 	if !m.psiOK {
@@ -155,6 +163,30 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 		}
 	}
 
+	if nics, err := readNetDev(netDevPath(m.proc)); err == nil {
+		sec := now.Sub(m.prevAt).Seconds()
+		for name, c := range nics {
+			speed, measured := nicSpeed(m.sys, name)
+			if !measured {
+				delete(nics, name)
+				continue
+			}
+			prev, ok := m.prevNIC[name]
+			if !m.havePrev || !ok || sec <= 0 || c.rxBytes < prev.rxBytes || c.txBytes < prev.txBytes || c.drops < prev.drops {
+				continue
+			}
+			lbl := map[string]string{"iface": name}
+			rx := float64(c.rxBytes-prev.rxBytes) * 8 / 1e6 / sec
+			tx := float64(c.txBytes-prev.txBytes) * 8 / 1e6 / sec
+			add("nic.rx_mbit_s", "Mbit/s", rx, lbl)
+			add("nic.tx_mbit_s", "Mbit/s", tx, lbl)
+			add("nic.drops_s", "/s", float64(c.drops-prev.drops)/sec, lbl)
+			if speed > 0 {
+				add("nic.util_pct", "%", clampPct(100*max(rx, tx)/speed), lbl)
+			}
+		}
+		m.prevNIC = nics
+	}
 	m.prevCPU, m.prevAt, m.havePrev = cpu, now, true
 	m.prevPSI = make(map[string]psiTotals, len(psi))
 	for r, p := range psi {

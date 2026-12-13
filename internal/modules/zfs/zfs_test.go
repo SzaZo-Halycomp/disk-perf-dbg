@@ -46,6 +46,7 @@ func TestCollect(t *testing.T) {
 		"8 1005000001000 O 0 0 0 0 0 0 0 0 0\n")
 	cfg := modtest.Config(t, "host: { proc: "+proc+" }\n")
 	m := New(cfg)
+	m.zpool = "" // pool health: TestCollectHealth
 	raw := uint64(1006000000000) // ns
 	m.rawNow = func() (uint64, error) { return raw, nil }
 	ctx := context.Background()
@@ -143,5 +144,144 @@ func TestMonotonicRawAheadOfTxgBirth(t *testing.T) {
 	}
 	if n, err := monotonicRaw(); err != nil || n == 0 {
 		t.Fatalf("%d %v", n, err)
+	}
+}
+
+func TestParseZpoolStatus(t *testing.T) {
+	b, err := os.ReadFile(fixtures + "/zpool_status_backuppool.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pools, err := ParseZpoolStatus(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pools) != 1 {
+		t.Fatalf("%d pools", len(pools))
+	}
+	p := pools[0]
+	// recorded in a container without /etc/hostid: that status is not the pool's
+	if p.Name != "backuppool" || p.State != "ONLINE" || p.Status != "" || p.MsgID != "" {
+		t.Errorf("pool %+v", p)
+	}
+	if got, want := p.Scan.Summary(), "scrub finished 2026-12-13 01:29 UTC: repaired 176 KiB, 0 errors"; got != want {
+		t.Errorf("scan %q, want %q", got, want)
+	}
+	cksum := map[string]uint64{}
+	for _, v := range p.Vdevs {
+		if !v.Leaf || v.Type != "disk" || v.State != "ONLINE" {
+			t.Errorf("vdev %+v", v)
+		}
+		cksum[v.Name] = v.Checksum
+	}
+	if len(cksum) != 5 || cksum["sdd"] != 2 || cksum["sdf"] != 1 || cksum["sde"] != 1 || cksum["sdc"] != 0 {
+		t.Errorf("checksum errors %v", cksum)
+	}
+	// a degraded mirror with a faulted disk; numbers as strings (no --json-int)
+	pools, err = ParseZpoolStatus([]byte(`{"pools":{"tank":{"name":"tank","state":"DEGRADED",
+		"status":"One or more devices are faulted.\n\tSufficient replicas exist.","msgid":"ZFS-8000-GH",
+		"vdevs":{"tank":{"name":"tank","state":"DEGRADED","vdevs":{"mirror-0":{"name":"mirror-0","vdev_type":"mirror",
+		"state":"DEGRADED","vdevs":{"sda":{"name":"sda","vdev_type":"disk","state":"FAULTED","read_errors":"3",
+		"write_errors":"0","checksum_errors":"12","slow_ios":"1"},"sdb":{"name":"sdb","vdev_type":"disk","state":"ONLINE",
+		"read_errors":"0","write_errors":"0","checksum_errors":"0"}}}}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = pools[0]
+	if p.Status != "One or more devices are faulted." || p.MsgID != "ZFS-8000-GH" {
+		t.Errorf("status %+v", p)
+	}
+	var names []string
+	for _, v := range p.Vdevs {
+		names = append(names, v.Name)
+	}
+	if strings.Join(names, ",") != "tank,mirror-0,sda,sdb" || p.Vdevs[2].Errors() != 15 || p.Vdevs[2].SlowIO != 1 {
+		t.Errorf("vdevs %+v", p.Vdevs)
+	}
+}
+
+func TestCollectHealth(t *testing.T) {
+	proc := t.TempDir()
+	modtest.CopyDir(t, fixtures, proc)
+	kz := filepath.Join(proc, "spl/kstat/zfs")
+	cfg := modtest.Config(t, "host: { proc: "+proc+" }\n")
+	m := New(cfg)
+	m.rawNow = func() (uint64, error) { return 1e12, nil }
+	status, err := os.ReadFile(fixtures + "/zpool_status_backuppool.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.zpool = "zpool"
+	m.zpoolRun = func(context.Context) ([]byte, error) { return status, nil }
+	ctx := context.Background()
+	clock := modtest.NewClock(time.Unix(1_800_000_000, 0))
+	env := modtest.Env(t, m, cfg, clock)
+	if err := m.Start(ctx, env); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Collect(ctx, "light"); err != nil {
+		t.Fatal(err)
+	}
+	count := func(q string) int {
+		t.Helper()
+		var n int
+		if err := env.Store.DB().QueryRow(q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(`SELECT COUNT(*) FROM zfs_vdev`); n != 5 {
+		t.Errorf("%d device rows on the first read, want all 5", n)
+	}
+	lbl := `{"pool":"backuppool"}`
+	if v := modtest.Latest(t, env.Store, "zfs.pool_errors")[lbl]; v != 4 {
+		t.Errorf("pool errors %v", v)
+	}
+	var scan string
+	if err := env.Store.DB().QueryRow(`SELECT new FROM config_change WHERE key = 'zfs pool backuppool scan'`).Scan(&scan); err != nil ||
+		!strings.Contains(scan, "repaired 176 KiB") {
+		t.Errorf("scan change %q %v", scan, err)
+	}
+	// 30 s later: zpool does not run again yet; the throttle counters moved
+	modtest.WriteFile(t, kz, "dmu_tx", "x\nname type data\ndmu_tx_dirty_throttle 4 0\n"+
+		"dmu_tx_dirty_delay 4 300\ndmu_tx_dirty_over_max 4 30\n")
+	calls := 0
+	m.zpoolRun = func(context.Context) ([]byte, error) { calls++; return status, nil }
+	clock.Advance(30 * time.Second)
+	if err := m.Collect(ctx, "light"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Errorf("zpool ran %d times within a minute", calls)
+	}
+	if v := modtest.Latest(t, env.Store, "zfs.tx_delayed_s")["{}"]; v != 10 {
+		t.Errorf("delayed %v /s", v)
+	}
+	if v := modtest.Latest(t, env.Store, "zfs.tx_over_max_s")["{}"]; v != 1 {
+		t.Errorf("over max %v /s", v)
+	}
+	// a minute on: sdc gets a checksum error; only its row is new
+	s := string(status)
+	i := strings.Index(s, `"name": "sdc"`)
+	sdc := s[:i] + strings.Replace(s[i:], `"checksum_errors": 0`, `"checksum_errors": 3`, 1)
+	m.zpoolRun = func(context.Context) ([]byte, error) { return []byte(sdc), nil }
+	clock.Advance(time.Minute)
+	if err := m.Collect(ctx, "light"); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(`SELECT COUNT(*) FROM zfs_vdev`); n != 6 {
+		t.Errorf("%d device rows, want 6", n)
+	}
+	if n := count(`SELECT checksum_errors FROM zfs_vdev WHERE vdev = 'sdc' ORDER BY ts DESC LIMIT 1`); n != 3 {
+		t.Errorf("sdc checksum %d", n)
+	}
+	if v := modtest.Latest(t, env.Store, "zfs.pool_errors")[lbl]; v != 7 {
+		t.Errorf("pool errors %v", v)
+	}
+	// zpool fails: no error from Collect, the txg part still works
+	m.zpoolRun = func(context.Context) ([]byte, error) { return nil, os.ErrPermission }
+	clock.Advance(time.Minute)
+	if err := m.Collect(ctx, "light"); err != nil {
+		t.Fatal(err)
 	}
 }

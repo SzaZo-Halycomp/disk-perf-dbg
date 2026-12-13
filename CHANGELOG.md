@@ -96,6 +96,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `make scenario S=zfsstall` (throwaway pool behind a slow device → R8). `make
   test-up` gives the container read-only access to the host disks for smart, and the
   TrueNAS URL and key from `deploy/dev/truenas.env` when it exists.
+- ZFS pool health (ADR 004): the image ships `zpool`; with `/dev/zfs` mapped, the zfs
+  module reads `zpool status` each minute: per-device state, read/write/checksum
+  errors and slow I/Os (ZFS devices table, `zfs.pool_errors`), the last scrub's
+  result. Rule R12 "Pool health" and a pool device table in the report.
+- ZFS write throttle metrics `zfs.tx_delayed_s` and `zfs.tx_over_max_s`; R8 shows
+  them as evidence.
+- Network interface throughput against link speed (`nic.*` in the host module) and
+  rule R13 "Link saturated".
 
 ### Changed
 
@@ -104,6 +112,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   module interface no longer has `Rules()` and `ReportSection()` (ADR 003).
 
 ### Fixed
+
+- truenas-jobs no longer keeps a job RUNNING for ever when it drops out of the
+  newest 200 jobs and TrueNAS then forgets it: R9 blamed a 5-day-old scrub.
+- Reports list only the ZFS pools seen in the range, not every pool ever recorded.
 
 - R4 (client delay) no longer blames connections that pause for the same time
   again and again (fbmon's own polling, monitoring tools, timers), even when a

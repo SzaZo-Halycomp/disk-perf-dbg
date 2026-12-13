@@ -243,11 +243,19 @@ func renderMarkdown(rep Report, loc *time.Location) string {
 		}
 	}
 	pl := rep.Platform
-	if len(pl.Pools) > 0 || len(pl.SMART) > 0 || len(pl.Containers) > 0 || len(pl.Jobs) > 0 || pl.ARCSizeMB.N > 0 {
+	if len(pl.Pools) > 0 || len(pl.Devices) > 0 || len(pl.SMART) > 0 || len(pl.Containers) > 0 || len(pl.Jobs) > 0 || pl.ARCSizeMB.N > 0 {
 		p("\n## NAS: ZFS, disk health, containers, jobs\n\n")
 		for _, z := range pl.Pools {
 			p("- pool %s: %d txgs, sync p95 %s, max %s, %d over 2 s, dirty max %s\n", z.Pool, z.Txgs,
 				fmtVal(z.SyncP95Ms, "ms"), fmtVal(z.SyncMaxMs, "ms"), z.SlowTxgs, fmtVal(z.DirtyMaxMB, "MiB"))
+		}
+		for _, d := range pl.Devices {
+			p("- pool %s device %s: %s, errors read %d / write %d / checksum %d, slow I/Os %d", d.Pool, d.Vdev, d.State,
+				d.Read, d.Write, d.Checksum, d.SlowIOs)
+			if d.NewErrs > 0 {
+				p(", %d new in the range", d.NewErrs)
+			}
+			p("\n")
 		}
 		if pl.ARCSizeMB.N > 0 {
 			p("- ZFS ARC size %s; hit ratio %s\n", fmtStat(pl.ARCSizeMB, "MiB"), fmtStat(pl.ARCHitPct, "%"))

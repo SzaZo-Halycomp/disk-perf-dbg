@@ -180,8 +180,11 @@ module table (§6.2).
 ### 5.1 Host group
 
 **host** — CPU (user/system/iowait/steal), load, memory/swap, **PSI**
-(`/proc/pressure/{cpu,io,memory}` some/full avg10 and total-delta).
-Source: `/host/proc`. Prereq: `/host/proc` mounted. Metrics only.
+(`/proc/pressure/{cpu,io,memory}` some/full avg10 and total-delta), and the
+throughput of the physical network interfaces and bonds (`/host/proc/1/net/dev`,
+link speed from `/host/sys/class/net/<if>/speed`): `nic.rx_mbit_s`, `nic.tx_mbit_s`,
+`nic.util_pct` (busier direction / link speed), `nic.drops_s`, label `iface`.
+Source: `/host/proc`, `/host/sys`. Prereq: `/host/proc` mounted. Metrics only.
 
 **disks** — per block device (sd*, nvme*, zd*; filter configurable): r/s, w/s,
 rkB/s, wkB/s, r_await, w_await, **f/s, f_await** (flush), aqu-sz, %util — computed
@@ -212,8 +215,15 @@ As built (M8): every committed txg goes to `zfs_txg` (the kstat keeps only the l
 clock of `birth`; `/proc/uptime` drifts from it by seconds after weeks). Metrics
 `zfs.arc_size_mb`, `zfs.arc_target_mb`, `zfs.arc_hit_pct`, and per pool
 `zfs.txg_sync_max_ms`, `zfs.txg_dirty_max_mb`, `zfs.txg_per_min`; pool state changes
-go to `config_change`. Syncs over `slow_txg_ms` (2000) are logged. Pool latency
-from `zpool iostat` is not built: the image has no ZFS tools.
+go to `config_change`. Syncs over `slow_txg_ms` (2000) are logged. The write
+throttle from the `dmu_tx` kstat: `zfs.tx_delayed_s` (writes slowed down) and
+`zfs.tx_over_max_s` (writes stopped at `zfs_dirty_data_max`).
+Pool health (ADR 004): with the `zpool` binary (in the image) and `/dev/zfs`,
+`zpool status -j` runs each minute: `zfs.pool_errors` and `zfs.pool_slow_ios` per
+pool, a `zfs_vdev` row (state, read/write/checksum errors, slow I/Os) whenever a
+device changes, and the last scrub/resilver and the pool's status line in
+`config_change` (`zfs pool <pool> scan|status`). Without them it is skipped.
+Pool latency from `zpool iostat` is not built.
 
 **smart** — hourly `smartctl -j -A -i` per disk: model, SMR flag (from model family /
 zoned device), temperature, Power_On_Hours, **Load_Cycle_Count delta per hour**,
@@ -527,6 +537,8 @@ links to the time window.
 | R9 | **Background job overlap** | scrub/resilver/snapshot/replication running during the stall |
 | R10 | **Event channel missing** | client has 3050 connection but no 8100 connection |
 | R11 | **Config risk** | forced writes off, SMR disks under DB dataset, high load cycles |
+| R12 | **Pool health** | pool device not ONLINE, read/write/checksum errors, slow I/Os (zpool status) |
+| R13 | **Link saturated** | a physical network interface at ≥ 90 % of its link speed |
 
 Rules whose modules are disabled report "not evaluated (module X not available)".
 
@@ -584,7 +596,7 @@ Generated into `/data/reports/<timestamp>-<name>/` and downloadable as a ZIP:
   hint. A rule whose modules wrote no data in the range is "not evaluated (module X
   not available)"; with some of them missing it runs on the rest and lists them.
 - **Top verdict:** the most confident fired **cause** (R1–R9) of at least 40 %.
-  R10 and R11 are **findings** (risks to fix that do not explain a hang by
+  R10–R13 are **findings** (risks to fix that do not explain a hang by
   themselves) and never become the top verdict. Otherwise: "No clear cause found".
 - **Rule details** (thresholds in `internal/report/rules.go`):
   - R1 needs a symptom (server response or fb-probe commit over its incident trigger,
@@ -625,6 +637,13 @@ Generated into `/data/reports/<timestamp>-<name>/` and downloadable as a ZIP:
   - R11: forced writes off (70 %); an SMR disk (newest SMART reading) that was
     written in the range (65 %) or only present (45 %); more than 20 load cycles an
     hour (50 %). The parts add up in the summary; the confidence is the highest.
+  - R12 (newest `zfs_vdev` row per device up to the end of the range, pools seen in
+    the range): a device not ONLINE 90 %; errors that grew in the range 80 %; older
+    errors or slow I/Os 60 %. The last scrub's result is evidence.
+  - R13: `nic.util_pct` over 90 % in 2+ samples: 50 % + 30 % × the share of busy
+    samples; says whether the link was receiving or sending.
+  - R8 also shows the write throttle (`zfs.tx_over_max_s`, else `zfs.tx_delayed_s`)
+    as evidence.
 - **CSV export with `none`:** `sql` becomes `stmt_kind`, `stmt_object`,
   `stmt_fingerprint`; `plan` and `params` are dropped; quoted values in errors and log
   messages become `'?'` and constraint key values `(?)`. The MON$ snapshot tables and
@@ -729,6 +748,7 @@ Single-page app, dark/light theme, English. Top bar: current profile
 4. No packet payloads stored or logged.
 5. Docker socket used only for: list/inspect containers, `exec` of
    `fb_lock_print`, `tail`, `cat firebird.conf`. Nothing else.
+   `/dev/zfs` used only by `zpool status` (ADR 004). No other zpool/zfs command.
 6. Every module must degrade gracefully (unavailable ≠ crash).
 7. Collection must not hurt the system: per-module time budget; skip a cycle if
    the previous one is still running; log a warning.
@@ -749,6 +769,7 @@ which modules work with the permissions it grants.
 | `/sys:/host/sys:ro` | disks (device info), cgroup | no device names/models, no cgroup |
 | `docker.sock:ro` | fb-locks, fb-log (exec), firebird.conf watch, cgroup names, tcp-stats PID lookup, net-latency `interface: auto` | those modules unavailable; net-latency needs an explicit interface |
 | `cap SYS_RAWIO` + `devices` (or `privileged`) | smart | smart unavailable |
+| `devices: /dev/zfs` (read-write: libzfs opens it so) | zfs pool health (`zpool status`), rule R12 | no per-device errors or scrub results; txgs, ARC and throttle still work |
 | `/probe` (rw, same dataset as the DB) | fsync-probe | fsync-probe unavailable |
 | `TRUENAS_API_KEY` | truenas-jobs | truenas-jobs unavailable |
 

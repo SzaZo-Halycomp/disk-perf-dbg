@@ -276,7 +276,7 @@ func (e *Env) stall() (Evidence, bool) {
 	return ev, ok
 }
 
-// Rules are the verdict rules, R1–R11 (SPEC §7.3).
+// Rules are the verdict rules, R1–R13 (SPEC §7.3).
 var Rules = []Rule{
 	{ID: "R1", Title: "Disk sync bottleneck", Kind: KindCause,
 		Modules: []string{"fsync-probe", "disks", "host", "fb-probe", "net-latency", "fb-trace"}, Eval: ruleDisk},
@@ -290,6 +290,8 @@ var Rules = []Rule{
 	{ID: "R9", Title: "Background job overlap", Kind: KindCause, Modules: []string{"truenas-jobs"}, Eval: ruleJobs},
 	{ID: "R10", Title: "Event channel missing", Kind: KindFinding, Modules: []string{"tcp-stats"}, Eval: ruleEvents},
 	{ID: "R11", Title: "Config risk", Kind: KindFinding, Modules: []string{"fb-header", "smart"}, Eval: ruleConfig},
+	{ID: "R12", Title: "Pool health", Kind: KindFinding, Modules: []string{"zfs"}, Eval: rulePoolHealth},
+	{ID: "R13", Title: "Link saturated", Kind: KindFinding, Modules: []string{"host"}, Eval: ruleLink},
 }
 
 // Thresholds of the rules that SPEC §7.3 names.
@@ -315,6 +317,7 @@ const (
 	cgThrottledPct = 10.0
 	cgMemLimitPct  = 95.0
 	loadCyclesPerH = 20.0 // smart.LoadCycleAlertPerH
+	linkBusyPct    = 90.0 // R13: a link this full makes everything on it queue
 	// nearSymptomMs: a slow txg this close to the worst symptom overlaps it.
 	nearSymptomMs   = 60000
 	sustainedPoints = 2
@@ -847,17 +850,30 @@ func (e *Env) symptom() (Evidence, bool) {
 	return best, found
 }
 
-func ruleZFS(e *Env) Verdict {
-	v := e.verdict()
+func ruleZFS(e *Env) (v Verdict) {
+	v = e.verdict()
 	// every txg whose sync overlapped the window (ts is when it finished)
 	rows := e.rows("zfs_txg", `SELECT ts, pool, txg, stime_ms, ndirty FROM zfs_txg WHERE ts >= ? AND ts - stime_ms <= ?
 		AND stime_ms > ? ORDER BY stime_ms DESC LIMIT 20`, e.From, e.To, txgSlowishMs)
+	// the write throttle: ZFS slows (delay) or stops (over max) writers
+	// when dirty data outgrows what the pool syncs
+	throttle := func() {
+		if ev, ok := e.metric("zfs.tx_over_max_s", aggMax, 0, nil); ok && ev.Hit {
+			ev.Text += ": writes stopped until a txg synced (dirty data at zfs_dirty_data_max)"
+			v.add(ev, ok)
+		} else if ev, ok := e.metric("zfs.tx_delayed_s", aggMax, 0, nil); ok && ev.Hit {
+			ev.Text += ": ZFS slowed writers down (write throttle)"
+			v.add(ev, ok)
+		}
+	}
 	if len(rows) == 0 {
 		if ev, ok := e.metric("zfs.txg_sync_max_ms", aggMax, txgSlowMs, nil); ok {
 			v.add(ev, ok)
 		}
+		throttle()
 		return v
 	}
+	defer throttle()
 	worst := rows[0]
 	ms := f64(worst["stime_ms"])
 	v.Evidence = append(v.Evidence, Evidence{Module: "zfs", Metric: "zfs_txg", Value: ms, Unit: "ms", Threshold: txgSlowMs,
@@ -1077,4 +1093,154 @@ func upperFirst(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// rulePoolHealth (R12): pool devices with errors, not ONLINE, or with slow
+// I/Os, from zpool status; and what the last scrub repaired.
+func rulePoolHealth(e *Env) Verdict {
+	v := e.verdict()
+	if !e.Data.Has("zfs_vdev") {
+		v.Summary = "No zpool status data (the image needs zpool and the container /dev/zfs, ADR 004)."
+		return v
+	}
+	last := func(at int64) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, r := range e.rows("zfs_vdev", `SELECT v.* FROM zfs_vdev v WHERE v.ts = (SELECT MAX(ts) FROM zfs_vdev
+			WHERE pool = v.pool AND vdev = v.vdev AND ts <= ?)`, at) {
+			out[txt(r["pool"])+"/"+txt(r["vdev"])] = r
+		}
+		return out
+	}
+	pools := map[string]bool{}
+	for _, s := range e.S("zfs.pool_errors") {
+		pools[s.Label("pool")] = true
+	}
+	if len(pools) == 0 {
+		v.Summary = "zpool status did not run in the range."
+		return v
+	}
+	errs := func(r map[string]any) int64 {
+		return i64(r["read_errors"]) + i64(r["write_errors"]) + i64(r["checksum_errors"])
+	}
+	before := last(e.From - 1)
+	now := last(e.To)
+	keys := make([]string, 0, len(now))
+	for k := range now {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	conf := 0.0
+	var bad, growing, erring, slow []string
+	for _, k := range keys {
+		r := now[k]
+		pool, dev, state := txt(r["pool"]), txt(r["vdev"]), txt(r["state"])
+		if !pools[pool] {
+			continue
+		}
+		n := errs(r)
+		var grew int64
+		if b, ok := before[k]; ok {
+			grew = max(0, n-errs(b))
+		}
+		name := pool + "/" + dev
+		switch {
+		case state != "ONLINE" && state != "":
+			bad = append(bad, name+" "+state)
+			conf = max(conf, 0.9)
+		case grew > 0:
+			growing = append(growing, fmt.Sprintf("%s +%d", name, grew))
+			conf = max(conf, 0.8)
+		case n > 0:
+			erring = append(erring, fmt.Sprintf("%s %d", name, n))
+			conf = max(conf, 0.6)
+		}
+		if s := i64(r["slow_ios"]); s > 0 {
+			slow = append(slow, fmt.Sprintf("%s %d", name, s))
+			conf = max(conf, 0.6)
+		}
+		if n > 0 || state != "ONLINE" || i64(r["slow_ios"]) > 0 {
+			v.Evidence = append(v.Evidence, Evidence{Module: "zfs", Metric: "zfs_vdev{pool=" + pool + ",device=" + dev + "}",
+				Value: float64(n), Hit: true, TS: i64(r["ts"]),
+				Text: fmt.Sprintf("%s %s: %s, errors read %d / write %d / checksum %d, slow I/Os %d%s", pool, dev, state,
+					i64(r["read_errors"]), i64(r["write_errors"]), i64(r["checksum_errors"]), i64(r["slow_ios"]),
+					map[bool]string{true: fmt.Sprintf(", %d new in the range", grew), false: ""}[grew > 0])})
+		}
+	}
+	for _, r := range e.rows("config_change", `SELECT key, new FROM config_change c WHERE key LIKE 'zfs pool % scan'
+		AND ts = (SELECT MAX(ts) FROM config_change WHERE key = c.key AND ts <= ?)`, e.To) {
+		pool := strings.TrimSuffix(strings.TrimPrefix(txt(r["key"]), "zfs pool "), " scan")
+		if s := txt(r["new"]); pools[pool] && s != "" {
+			repaired := strings.Contains(s, "repaired") && !strings.Contains(s, "repaired 0 B")
+			v.Evidence = append(v.Evidence, Evidence{Module: "zfs", Metric: "scan{pool=" + pool + "}", Hit: repaired,
+				Text: "pool " + pool + ": last " + s})
+		}
+	}
+	var why []string
+	if len(bad) > 0 {
+		why = append(why, "device(s) not ONLINE: "+strings.Join(bad, ", "))
+	}
+	if len(growing) > 0 {
+		why = append(why, "errors grew in the range: "+strings.Join(growing, ", "))
+	}
+	if len(erring) > 0 {
+		why = append(why, "devices with errors: "+strings.Join(erring, ", "))
+	}
+	if len(slow) > 0 {
+		why = append(why, "slow I/Os (over 30 s): "+strings.Join(slow, ", "))
+	}
+	if conf > 0 {
+		v.fire(conf, upperFirst(strings.Join(why, "; "))+". ZFS retries and repairs these from redundancy: every one costs latency.")
+		v.Hint = "Counts are since import or the last zpool clear. Check the disks' SMART and their cabling, " +
+			"controller or USB bridge; run a scrub, then zpool clear and watch whether the errors come back. " +
+			"Replace a disk whose errors keep growing."
+	}
+	return v
+}
+
+// ruleLink (R13): a physical network interface ran at its link speed. All
+// traffic on it queues, Firebird's too; the latency rules see only the effect.
+func ruleLink(e *Env) Verdict {
+	v := e.verdict()
+	var busy []string
+	conf := 0.0
+	for _, s := range e.S("nic.util_pct") {
+		hot := s.Above(linkBusyPct)
+		mx, at := s.Max()
+		ev := Evidence{Module: "host", Metric: "nic.util_pct{iface=" + s.Label("iface") + "}", Value: mx, Unit: "%",
+			Threshold: linkBusyPct, TS: at, Hit: hot >= sustainedPoints,
+			Text: fmt.Sprintf("%s at up to %s of its link (%d samples over %s)", s.Label("iface"), fmtVal(mx, "%"), hot,
+				fmtVal(linkBusyPct, "%"))}
+		if !ev.Hit {
+			if mx > 50 {
+				v.Evidence = append(v.Evidence, ev)
+			}
+			continue
+		}
+		dir := "receiving"
+		if rx, tx := e.ifaceMax("nic.rx_mbit_s", s.Label("iface")), e.ifaceMax("nic.tx_mbit_s", s.Label("iface")); tx > rx {
+			dir = "sending"
+		}
+		busy = append(busy, fmt.Sprintf("%s (%s, %d of %d samples)", s.Label("iface"), dir, hot, len(s.V)))
+		v.Evidence = append(v.Evidence, ev)
+		share := float64(hot) / float64(max(1, len(s.V)))
+		conf = max(conf, 0.5+0.3*share)
+	}
+	if len(busy) > 0 {
+		v.fire(conf, "The network link was full: "+strings.Join(busy, ", ")+
+			". Everything else on that link, Firebird clients too, waited behind it.")
+		v.Hint = "Find the transfer that fills the link (copy, backup, replication) and move it off hours, " +
+			"limit its bandwidth, or give it its own interface; a faster link or a bond also helps."
+	}
+	return v
+}
+
+// ifaceMax is the largest value of a per-interface metric.
+func (e *Env) ifaceMax(name, iface string) float64 {
+	for _, s := range e.S(name) {
+		if s.Label("iface") == iface {
+			mx, _ := s.Max()
+			return mx
+		}
+	}
+	return 0
 }
