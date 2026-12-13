@@ -123,6 +123,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Timeline showed no charts when more than 50 were ticked (for example "all" in Firebird):
+  it now asks the API in chunks of 50. Opening a section after a reload no longer throws.
 - truenas-jobs no longer keeps a job RUNNING for ever when it drops out of the
   newest 200 jobs and TrueNAS then forgets it: R9 blamed a 5-day-old scrub.
 - Reports list only the ZFS pools seen in the range, not every pool ever recorded.
