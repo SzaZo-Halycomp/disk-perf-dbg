@@ -2,6 +2,7 @@ package truenasjobs
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ import (
 type fakeTrueNAS struct {
 	mu     sync.Mutex
 	jobs   string
+	byID   string // answer to a lookup by id (core.get_jobs with a filter)
 	pools  string
 	key    string
 	logins []string
@@ -54,6 +56,9 @@ func (f *fakeTrueNAS) handler(legacy bool) websocket.Handler {
 				result = k == f.key
 			case "core.get_jobs":
 				result = json.RawMessage(f.jobs)
+				if len(req.Params) > 0 && string(req.Params[0]) != "[]" {
+					result = json.RawMessage(f.byID)
+				}
 			case "pool.query":
 				result = json.RawMessage(f.pools)
 			default:
@@ -209,5 +214,76 @@ func TestTLSVerifyDefaults(t *testing.T) {
 	cfg := modtest.Config(t, "modules:\n  truenas-jobs: { url: \"https://nas.lan\", tls_verify: false }\n")
 	if !New(cfg).insecure {
 		t.Error("tls_verify: false ignored")
+	}
+}
+
+// A long job drops out of the newest jobs while it runs: fbmon must look it
+// up by id, and close it when TrueNAS has forgotten it (it prunes finished
+// jobs), instead of keeping it RUNNING for ever (seen live: a scrub stayed
+// RUNNING for 5 days and R9 blamed it for later slowdowns).
+func TestCollectFollowsJobsThatDropOut(t *testing.T) {
+	f := &fakeTrueNAS{jobs: jobsJSON, pools: poolsJSON, key: "k"}
+	mux := http.NewServeMux()
+	mux.Handle("/api/current", f.handler(false))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	t.Setenv("FBMON_TEST_TRUENAS_KEY", "k")
+	cfg := modtest.Config(t, "modules:\n  truenas-jobs: { url: \""+srv.URL+"\", api_key_env: FBMON_TEST_TRUENAS_KEY }\n")
+	m := New(cfg)
+	ctx := context.Background()
+	clock := modtest.NewClock(time.UnixMilli(1800000010000))
+	env := modtest.Env(t, m, cfg, clock)
+	if err := m.Start(ctx, env); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Collect(ctx, "light"); err != nil {
+		t.Fatal(err)
+	}
+	// newer jobs push 812 (running) out of the newest list; it still runs.
+	// The pool's scrub is replaced by a newer one.
+	f.mu.Lock()
+	f.jobs = `[{"id": 900, "method": "config.save", "state": "SUCCESS",
+  "time_started": {"$date": 1800000030000}, "time_finished": {"$date": 1800000031000}, "progress": {}}]`
+	f.byID = `[{"id": 812, "method": "pool.snapshottask.run", "state": "RUNNING",
+  "time_started": {"$date": 1800000000000}, "time_finished": null, "progress": {"percent": 70}}]`
+	f.pools = `[{"name": "tank", "scan": {"function": "SCRUB", "state": "SCANNING", "start_time": {"$date": 1800000025000},
+  "end_time": null, "percentage": 1}}]`
+	f.mu.Unlock()
+	clock.Advance(30 * time.Second)
+	if err := m.Collect(ctx, "light"); err != nil {
+		t.Fatal(err)
+	}
+	row := func(id string) (state string, end sql.NullInt64, progress float64) {
+		t.Helper()
+		if err := env.Store.DB().QueryRow(`SELECT state, ts_end, progress FROM truenas_job WHERE job_id = ?`, id).
+			Scan(&state, &end, &progress); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		return
+	}
+	if st, end, p := row("812"); st != "RUNNING" || end.Valid || p != 70 {
+		t.Errorf("812 looked up: %s %v %v", st, end, p)
+	}
+	if v := modtest.Latest(t, env.Store, "truenas.heavy_jobs_running")["{}"]; v != 2 {
+		t.Errorf("heavy running %v (snapshot and the new scrub)", v)
+	}
+	if st, end, _ := row("pool:tank:scrub:1799990000000"); st != "GONE" || end.Int64 != 1800000010000 {
+		t.Errorf("replaced scrub: %s %v (want GONE, ended at the last poll that saw it)", st, end)
+	}
+	// TrueNAS forgets 812
+	f.mu.Lock()
+	f.byID = `[]`
+	f.mu.Unlock()
+	clock.Advance(30 * time.Second)
+	if err := m.Collect(ctx, "light"); err != nil {
+		t.Fatal(err)
+	}
+	if st, end, _ := row("812"); st != "GONE" || end.Int64 != 1800000040000 {
+		t.Errorf("forgotten 812: %s %v", st, end)
+	}
+	var open int
+	_ = env.Store.DB().QueryRow(`SELECT COUNT(*) FROM truenas_job WHERE ts_end IS NULL`).Scan(&open)
+	if open != 1 {
+		t.Errorf("%d open jobs, want only the new scrub", open)
 	}
 }

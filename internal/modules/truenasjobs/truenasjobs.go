@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,6 +104,8 @@ func (*Module) Migrations() []string {
 			description TEXT, state TEXT, progress REAL, heavy INTEGER, run_id INTEGER, incident_id INTEGER)`,
 		`CREATE UNIQUE INDEX truenas_job_id ON truenas_job(job_id)`,
 		`CREATE INDEX truenas_job_ts ON truenas_job(ts_start)`,
+		// last poll that saw the job: a job TrueNAS has forgotten ends there
+		`ALTER TABLE truenas_job ADD COLUMN ts_seen INTEGER`,
 	}
 }
 
@@ -184,8 +187,17 @@ type apiPool struct {
 
 // Fetch reads the newest jobs and the pools' scans.
 func Fetch(c api) ([]Job, error) {
+	out, err := fetchJobs(c, []any{}, map[string]any{"order_by": []string{"-id"}, "limit": maxJobs})
+	if err != nil {
+		return nil, err
+	}
+	return fetchPools(c, out)
+}
+
+// fetchJobs reads the jobs that match filters.
+func fetchJobs(c api, filters []any, opts map[string]any) ([]Job, error) {
 	var jobs []apiJob
-	if err := c.call("core.get_jobs", []any{[]any{}, map[string]any{"order_by": []string{"-id"}, "limit": maxJobs}}, &jobs); err != nil {
+	if err := c.call("core.get_jobs", []any{filters, opts}, &jobs); err != nil {
 		return nil, err
 	}
 	var out []Job
@@ -204,6 +216,10 @@ func Fetch(c api) ([]Job, error) {
 		}
 		out = append(out, jb)
 	}
+	return out, nil
+}
+
+func fetchPools(c api, out []Job) ([]Job, error) {
 	var pools []apiPool
 	if err := c.call("pool.query", []any{[]any{}, map[string]any{"select": []string{"name", "scan"}}}, &pools); err != nil {
 		return nil, err
@@ -227,12 +243,76 @@ func Fetch(c api) ([]Job, error) {
 	return out, nil
 }
 
+// maxOpen caps how many stored open jobs one poll looks up.
+const maxOpen = 100
+
+// missing looks up the stored jobs that are still open but not among the
+// newest ones just read: a long job (a scrub) drops out of the newest
+// maxJobs while it runs, as TrueNAS starts several jobs a minute. It returns
+// the ones TrueNAS still has, and the IDs of those it has forgotten (it
+// prunes finished jobs) or, for a pool scan, replaced by a newer scan.
+func (m *Module) missing(ctx context.Context, c api, seen []Job) ([]Job, []string, error) {
+	have := make(map[string]bool, len(seen))
+	for _, j := range seen {
+		have[j.ID] = true
+	}
+	rows, err := m.env.Store.DB().QueryContext(ctx, `SELECT job_id FROM truenas_job WHERE ts_end IS NULL
+		ORDER BY ts_start DESC LIMIT ?`, maxOpen)
+	if err != nil {
+		return nil, nil, err
+	}
+	var ids []any
+	var gone []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		if have[id] {
+			continue
+		}
+		if n, err := strconv.ParseInt(id, 10, 64); err == nil {
+			ids = append(ids, n)
+		} else {
+			gone = append(gone, id) // a pool scan that is no longer the pool's current one
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	if len(ids) == 0 {
+		return nil, gone, nil
+	}
+	found, err := fetchJobs(c, []any{[]any{"id", "in", ids}}, map[string]any{})
+	if err != nil {
+		return nil, nil, err
+	}
+	known := map[string]bool{}
+	for _, j := range found {
+		known[j.ID] = true
+	}
+	for _, id := range ids {
+		if s := fmt.Sprint(id); !known[s] {
+			gone = append(gone, s)
+		}
+	}
+	return found, gone, nil
+}
+
 func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	c, err := m.dial()
 	if err != nil {
 		return err
 	}
 	jobs, err := Fetch(c)
+	var gone []string
+	if err == nil {
+		var more []Job
+		more, gone, err = m.missing(ctx, c, jobs)
+		jobs = append(jobs, more...)
+	}
 	_ = c.Close()
 	if err != nil {
 		return err
@@ -275,10 +355,17 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 				end = j.End
 			}
 			if _, err := b.Tx().ExecContext(ctx, `INSERT INTO truenas_job(ts_start, ts_end, job_id, method, description,
-				state, progress, heavy, run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				state, progress, heavy, run_id, ts_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(job_id) DO UPDATE SET ts_end = excluded.ts_end, state = excluded.state,
-				progress = excluded.progress, description = excluded.description`,
-				j.Start, end, j.ID, j.Method, j.Description, j.State, j.Progress, Heavy(j.Method), runID); err != nil {
+				progress = excluded.progress, description = excluded.description, ts_seen = excluded.ts_seen`,
+				j.Start, end, j.ID, j.Method, j.Description, j.State, j.Progress, Heavy(j.Method), runID, ts); err != nil {
+				return err
+			}
+		}
+		// TrueNAS no longer knows these: they ended after the last poll that saw them
+		for _, id := range gone {
+			if _, err := b.Tx().ExecContext(ctx, `UPDATE truenas_job SET state = 'GONE',
+				ts_end = COALESCE(ts_seen, ts_start) WHERE job_id = ? AND ts_end IS NULL`, id); err != nil {
 				return err
 			}
 		}
