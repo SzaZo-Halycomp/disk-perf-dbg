@@ -11,9 +11,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `rollup_retention_days` is deleted (kept runs and incident windows stay) and the
   database is optimized (a database made since then also gives free space back). The
   Timeline shows the rollups for older ranges. Until now nothing was ever deleted.
-- Runs page (M9): rename a run, edit its notes, keep it (its raw data is never deleted),
-  and compare two runs: avg, p50, p95 and max of every metric side by side, biggest
-  changes first. API: `PATCH /api/runs/{id}`, `GET /api/runs/compare?a&b`.
 
 ## [0.1.0] - 2026-12-14
 
