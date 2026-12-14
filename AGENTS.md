@@ -34,7 +34,7 @@ debug tool for the people who run Firebird apps (for example PTS on TrueNAS SCAL
 2. Claim before you start: put the topic in `team/status/<handle>.md`. Check the other people's status first.
 3. Do not silently rewrite another person's approach. Write an ADR in `docs/decisions/` and tell the author.
 4. Edit only your own status file. Session notes are append-only.
-5. Unfinished work lives on `wip/<handle>/<topic>`. Use `/handoff` to save and `/start` to continue.
+5. Unfinished work lives on `wip/<handle>/<topic>`. Use `/workflow-handoff` to save and `/workflow-start` to continue.
 6. Never commit secrets. Only `.env.example` is committed. Keep the gitleaks hook enabled and do not use `--no-verify`.
 7. Never commit raw Claude transcripts.
 8. Every file under `docs/` is listed in `docs/INDEX.md`. CI checks it.
@@ -44,7 +44,7 @@ debug tool for the people who run Firebird apps (for example PTS on TrueNAS SCAL
 ## Git rules for AI agents
 
 - Do not push to `main` and do not force-push. `main` changes only through a PR.
-- Push only `wip/<handle>/*` branches, and only when asked or during `/handoff`.
+- Push only `wip/<handle>/*` branches, and only when asked or during `/workflow-handoff`.
 - Releases (ADR 008): push a `vX.Y.Z` tag on a `main` merge commit only when asked; never move or delete a tag.
 - Stage only the files you meant to change. Commit messages: `<type>: <summary>`.
 - Stop and ask when you would need to delete, overwrite or rewrite history.
