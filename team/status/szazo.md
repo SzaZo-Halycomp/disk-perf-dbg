@@ -1,8 +1,8 @@
 # Status: szazo
 
-- **Updated:** 2026-12-14 20:30 on k3s-1
+- **Updated:** 2026-12-14 20:33 on k3s-1
 - **Branch:** wip/szazo/m9-readme
-- **Last session note:** team/sessions/2026-12/2026-12-14-szazo-m9-settings.md
+- **Last session note:** team/sessions/2026-12/2026-12-14-szazo-m9-readme.md
 
 ## Now (claimed)
 
@@ -10,11 +10,12 @@
 
 ## Next
 
-1. Plan m9-readme and write the first concrete step here.
-2. After about 2026-12-15 19:00: read `/mnt/MohaiPool/fbmon/soak.tsv` (`ssh root@192.168.1.10`), check that RSS is flat, then deploy main to the NAS.
-3. M9 PR 4: README (TrueNAS SCALE), soak and resource results, M9 accepted, release 1.0.0 (`./setup/release.sh`).
-4. Debug-kit idea (user): a folder in the image with Claude instructions; plan it with the user (path, tools, read-only rules).
-5. Pi (off): deploy the newest tag; optional tests. HGST load cycles; backuppool clear and scrub; log "disabled in config"; Firebird cgroup check.
+1. After about 2026-12-15 19:00: read `soak.tsv` on the NAS (`/mnt/<pool>/fbmon/`), check that RSS and fds are flat.
+2. Deploy `main` to the NAS and check the Settings page there.
+3. README draft is committed: add soak and resource results to README, SPEC and docs/CLAUDE.md; mark M9 accepted.
+4. `/workflow-finish`; after merge, release 1.0.0 (`./setup/release.sh 1.0.0`, tag and GitHub Release only when asked).
+5. Debug-kit idea (user): plan with the user (path, tools, read-only rules).
+6. Pi (off): deploy the newest tag; optional tests. HGST load cycles; backuppool clear and scrub; log "disabled in config"; Firebird cgroup check.
 
 ## Blocked / waiting
 
