@@ -16,6 +16,8 @@ type EventTable struct {
 	Table   string        `json:"-"`     // SQL table
 	TSCol   string        `json:"ts_column"`
 	Columns []EventColumn `json:"columns"`
+	// Retention of the table's rows (SPEC §4.4); the zero value is raw.
+	Retention Retention `json:"-"`
 }
 
 // EventColumn is one column of an event table.

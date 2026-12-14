@@ -42,6 +42,9 @@ type ModuleInfo struct {
 	Description string             `json:"description"`
 	Metrics     []MetricInfo       `json:"metrics,omitempty"`
 	EventTables []store.EventTable `json:"event_tables,omitempty"`
+	// OtherTables are the module's tables with a time column that are not an
+	// Events tab; they are listed only for retention (Table, TSCol, Retention).
+	OtherTables []store.EventTable `json:"-"`
 
 	// Streaming modules run their own goroutine from Start and are never
 	// passed to the scheduler; Collect is not called.

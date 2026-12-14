@@ -35,7 +35,7 @@ func (*Module) Group() string { return "firebird" }
 
 // ConfigChangeTable is shared: fb-log (M4) adds firebird.conf changes to it.
 var ConfigChangeTable = store.EventTable{
-	ID: "config-changes", Title: "Config changes", Table: "config_change", TSCol: "ts",
+	ID: "config-changes", Title: "Config changes", Table: "config_change", TSCol: "ts", Retention: store.RetainLong,
 	Columns: []store.EventColumn{
 		{Name: "ts", Title: "Time", Type: "time"},
 		{Name: "module", Title: "Module", Type: "text"},

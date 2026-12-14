@@ -70,7 +70,7 @@ func (*Module) Name() string  { return "truenas-jobs" }
 func (*Module) Group() string { return "storage" }
 
 var eventTables = []store.EventTable{{
-	ID: "truenas-jobs", Title: "TrueNAS jobs", Table: "truenas_job", TSCol: "ts_start",
+	ID: "truenas-jobs", Title: "TrueNAS jobs", Table: "truenas_job", TSCol: "ts_start", Retention: store.RetainLong,
 	Columns: []store.EventColumn{
 		{Name: "ts_start", Title: "Started", Type: "time"},
 		{Name: "ts_end", Title: "Ended", Type: "time"},

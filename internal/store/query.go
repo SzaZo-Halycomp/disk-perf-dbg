@@ -95,13 +95,27 @@ func (s *Store) QueryMetrics(ctx context.Context, names []string, from, to, step
 		index[m.ID] = i
 		ids = append(ids, m.ID)
 	}
-	ids = append(ids, from, to)
+	in := `metric_id IN (?` + strings.Repeat(",?", len(series)-1) + `)`
 	// Buckets are aligned to multiples of step, so the same range always
 	// gives the same buckets.
 	q := `SELECT metric_id, (ts / ?) * ? AS bucket, AVG(value) FROM point
-		WHERE metric_id IN (?` + strings.Repeat(",?", len(series)-1) + `) AND ts BETWEEN ? AND ?
+		WHERE ` + in + ` AND ts BETWEEN ? AND ?
 		GROUP BY metric_id, bucket`
-	rows, err := s.db.QueryContext(ctx, q, append([]any{step, step}, ids...)...)
+	qargs := append(append([]any{step, step}, ids...), from, to)
+	// Before the raw cutoff the raw points may be gone: read the 1-minute
+	// rollups there, weighted by their sample counts (SPEC §4.4).
+	if cut := s.RawCutoff(); cut > from {
+		q = `SELECT metric_id, (ts / ?) * ? AS bucket, SUM(avg * cnt) / SUM(cnt) FROM point_1m
+			WHERE ` + in + ` AND ts BETWEEN ? AND ?
+			GROUP BY metric_id, bucket
+			UNION ALL
+			SELECT metric_id, (ts / ?) * ? AS bucket, AVG(value) FROM point
+			WHERE ` + in + ` AND ts BETWEEN ? AND ?
+			GROUP BY metric_id, bucket`
+		qargs = append(append([]any{step, step}, ids...), from, min(to, cut-1))
+		qargs = append(append(append(qargs, step, step), ids...), max(from, cut), to)
+	}
+	rows, err := s.db.QueryContext(ctx, q, qargs...)
 	if err != nil {
 		return set, fmt.Errorf("query points: %w", err)
 	}

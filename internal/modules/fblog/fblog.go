@@ -73,7 +73,7 @@ func (m *Module) Describe() core.ModuleInfo {
 			{Name: "fblog.entries", Description: "entries in the interval"},
 		},
 		EventTables: []store.EventTable{{
-			ID: "fb-log", Title: "firebird.log", Table: "fb_log", TSCol: "ts",
+			ID: "fb-log", Title: "firebird.log", Table: "fb_log", TSCol: "ts", Retention: store.RetainLong,
 			Columns: []store.EventColumn{
 				{Name: "ts", Title: "Time", Type: "time"},
 				{Name: "severity", Title: "Severity", Type: "text"},

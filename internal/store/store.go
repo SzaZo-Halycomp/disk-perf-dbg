@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
@@ -22,6 +23,7 @@ type Store struct {
 
 	mu        sync.Mutex
 	metricIDs map[metricKey]int64
+	rawCutoff atomic.Int64 // see RawCutoff
 }
 
 type metricKey struct{ module, name, labels string }
@@ -33,8 +35,12 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			return nil, fmt.Errorf("create data dir: %w", err)
 		}
 	}
+	// auto_vacuum comes first: a new database frees pages incrementally
+	// only if it is set before anything is written (SPEC §4.4). On an older
+	// database it does nothing until Maintain runs VACUUM once.
 	dsn := "file:" + path +
-		"?_pragma=journal_mode(WAL)" +
+		"?_pragma=auto_vacuum(INCREMENTAL)" +
+		"&_pragma=journal_mode(WAL)" +
 		"&_pragma=busy_timeout(5000)" +
 		"&_pragma=synchronous(NORMAL)" +
 		"&_pragma=foreign_keys(ON)"
@@ -65,6 +71,12 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	cutoff, _, err := s.state(ctx, stateRawCutoff)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("read raw cutoff: %w", err)
+	}
+	s.rawCutoff.Store(cutoff)
 	return s, nil
 }
 

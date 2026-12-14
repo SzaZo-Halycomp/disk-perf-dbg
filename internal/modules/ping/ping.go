@@ -76,7 +76,7 @@ func (m *Module) Describe() core.ModuleInfo {
 			{Name: "ping.worst_loss_pct", Unit: "%"}, {Name: "ping.worst_rtt_ms", Unit: "ms"},
 		},
 		EventTables: []store.EventTable{{
-			ID: "net-outages", Title: "Network outages", Table: "net_outage", TSCol: "ts_start",
+			ID: "net-outages", Title: "Network outages", Table: "net_outage", TSCol: "ts_start", Retention: store.RetainLong,
 			Columns: []store.EventColumn{
 				{Name: "ts_start", Title: "Down since", Type: "time"},
 				{Name: "ts_end", Title: "Back at", Type: "time"},
