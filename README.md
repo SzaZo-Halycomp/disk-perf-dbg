@@ -132,7 +132,8 @@ redeploy. The database migrates itself forward. The footer shows the running ver
   the Settings page. It pauses collection and the UI until it ends: about 40 s for 1.2 GB.
 - The target for the light profile is < 50 MB RAM and < 2 % of one CPU core. On the NAS,
   fbmon used 21 MB and 0.02 % CPU with the host, disks, cgroup, zfs, smart, fsync-probe and
-  truenas-jobs modules.
+  truenas-jobs modules. In a 24 h soak on the NAS, RSS went from TODO(soak) MB to
+  TODO(soak) MB and open files stayed at TODO(soak).
 
 ## Development
 

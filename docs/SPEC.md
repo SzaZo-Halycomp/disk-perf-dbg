@@ -1163,6 +1163,8 @@ same as Install via YAML. Keep `TRUENAS_API_KEY` out of the app YAML: create a k
 fbmon (`midclt call api_key.create`) and pass it with `env_file:` from a root-only file
 in `config/`. After loading a new image, `midclt call -j app.redeploy fbmon`. fbmon used
 21 MB and 0.02 % CPU with host, disks, cgroup, zfs, smart, fsync-probe and truenas-jobs.
+24 h soak (M9, TODO(soak) date): RSS TODO(soak) → TODO(soak) MB, fds TODO(soak),
+threads TODO(soak), CPU TODO(soak) %; no memory growth.
 
 For a Raspberry Pi (64-bit OS): `make image PLATFORM=linux/arm64` (ADR 007), tagged
 `fbmon:arm64`, then `docker save` / `docker load` as above and

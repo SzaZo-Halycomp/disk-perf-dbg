@@ -14,6 +14,7 @@ debug tool for the people who run Firebird apps (for example PTS on TrueNAS SCAL
 
 | Path | What's in it | Read it when |
 | --- | --- | --- |
+| `README.md` | What fbmon is, TrueNAS SCALE install, upgrade, use during a hang | Deploying or explaining fbmon |
 | `docs/INDEX.md` | Every doc, with "what / when to read" | You look for anything |
 | `docs/SPEC.md` | fbmon spec: the source of truth | Before any design or code change |
 | `docs/CLAUDE.md` | Go rules, code layout, milestones M0–M9 | Before writing code |
