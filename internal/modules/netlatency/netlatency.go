@@ -138,6 +138,7 @@ func (m *Module) Describe() core.ModuleInfo {
 			{Name: "net.capture_drops", Description: "packets the kernel dropped (ring full) in the interval"},
 			{Name: "net.capture_dups", Description: "packets seen twice in the interval (dropped)"},
 		},
+		OtherTables: []store.EventTable{{Table: "net_hist_1m", TSCol: "ts"}},
 		EventTables: []store.EventTable{{
 			ID: "net-stalls", Title: "Network stalls", Table: "net_stall", TSCol: "ts",
 			Columns: []store.EventColumn{

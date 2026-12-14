@@ -173,10 +173,27 @@ How it works:
 
 ### 4.4 Retention & rollups
 
-- Raw detail: 14 days (configurable).
-- 1-minute rollups (min/avg/max/count per metric): 365 days.
+- Raw detail: 14 days (`raw_retention_days`).
+- 1-minute rollups (min/avg/max/count per metric): 365 days (`rollup_retention_days`).
 - Runs with `keep = true` and their raw data: never deleted.
-- Nightly job: rollup, delete, `PRAGMA optimize`, incremental vacuum.
+- Raw data within ±2 min of an incident (its detail page's range): kept as long as the
+  rollups.
+- Incidents, marks, runs and reports themselves: never deleted.
+- Module tables declare their retention: raw by default; small or rare ones
+  (`net_outage`, `net_path_change`, `config_change`, `smart_snapshot`, `truenas_job`,
+  `fb_log`) as long as the rollups; `disk_info`, which is written only on a change,
+  forever.
+- Hourly: the whole minutes older than 5 min are rolled up, 15 min per transaction.
+- Nightly at 03:00 (`server.timezone`), and once at start: rollup, delete (5,000 rows per
+  transaction, so the collectors can write between them), `PRAGMA optimize`,
+  `PRAGMA incremental_vacuum`. Nothing is deleted when the rollup failed. A database
+  made before M9 is converted once with `VACUUM` (blocks writes while it runs). The log
+  line `cleanup done` gives the counts.
+- The Timeline reads the rollups before the raw cutoff (the last delete's
+  `now - raw_retention_days`) and raw points after it. Reports and rules read raw points
+  only, so a report on an older range has only what was kept.
+- Measured on k3s-1 with 3.5 M points (20 series at 2 s, 4 days): rollup 80 ms per
+  hour of data, delete 45 ms per 5,000 rows, timeline over 4 days 0.5 s.
 
 ## 5. Modules
 

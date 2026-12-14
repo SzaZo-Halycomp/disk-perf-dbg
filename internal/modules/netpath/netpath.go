@@ -118,7 +118,7 @@ func (m *Module) Describe() core.ModuleInfo {
 			{Name: "connect.fail", Description: "1 when the connect failed (label target)"},
 		},
 		EventTables: []store.EventTable{{
-			ID: "net-path-changes", Title: "Network path changes", Table: "net_path_change", TSCol: "ts",
+			ID: "net-path-changes", Title: "Network path changes", Table: "net_path_change", TSCol: "ts", Retention: store.RetainLong,
 			Columns: []store.EventColumn{
 				{Name: "ts", Title: "Time", Type: "time"},
 				{Name: "kind", Title: "What", Type: "text"},

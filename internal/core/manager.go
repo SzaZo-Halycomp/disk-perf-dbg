@@ -392,6 +392,17 @@ func (m *Manager) EventTables() []store.EventTable {
 	return out
 }
 
+// RetainedTables returns every module table with a time column, event tab or
+// not, of every registered module, enabled or not (SPEC §4.4).
+func (m *Manager) RetainedTables() []store.EventTable {
+	var out []store.EventTable
+	for _, mod := range m.reg.mods {
+		info := mod.Describe()
+		out = append(append(out, info.EventTables...), info.OtherTables...)
+	}
+	return out
+}
+
 // Duration is a time.Duration that encodes to JSON as text, such as "30s".
 type Duration time.Duration
 

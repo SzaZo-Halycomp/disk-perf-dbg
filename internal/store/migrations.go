@@ -40,4 +40,6 @@ var coreMigrations = []string{
 	`ALTER TABLE report ADD COLUMN sql_detail TEXT`,
 	`ALTER TABLE report ADD COLUMN anonymized INTEGER`,
 	`ALTER TABLE report ADD COLUMN top_verdict TEXT`,
+	// M9: retention and rollup bookkeeping (SPEC §4.4).
+	`CREATE TABLE store_state (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID`,
 }

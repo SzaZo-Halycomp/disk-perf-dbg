@@ -63,7 +63,7 @@ func (*Module) Name() string  { return "smart" }
 func (*Module) Group() string { return "storage" }
 
 var eventTables = []store.EventTable{{
-	ID: "smart", Title: "SMART", Table: "smart_snapshot", TSCol: "ts",
+	ID: "smart", Title: "SMART", Table: "smart_snapshot", TSCol: "ts", Retention: store.RetainLong,
 	Columns: []store.EventColumn{
 		{Name: "ts", Title: "Read", Type: "time"},
 		{Name: "name", Title: "Disk", Type: "text"},

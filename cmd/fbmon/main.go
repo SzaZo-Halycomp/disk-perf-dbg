@@ -117,6 +117,13 @@ func run() int {
 	}
 	go detector.Run(ctx)
 
+	// Retention and rollups (SPEC §4.4).
+	var loc *time.Location
+	if cfg.Server.Timezone != "" {
+		loc, _ = time.LoadLocation(cfg.Server.Timezone) // checked by the config
+	}
+	go core.NewRetention(st, mgr.RetainedTables, cfg.Storage, loc, core.SystemClock, log).Run(ctx)
+
 	// Reports (SPEC §7): written next to the database.
 	engine := report.NewEngine(st, cfg, core.SystemClock, log)
 	reports := &web.ReportDeps{Builder: report.NewBuilder(st, cfg, core.SystemClock, engine), Engine: engine,
