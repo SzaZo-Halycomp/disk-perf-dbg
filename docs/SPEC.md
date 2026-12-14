@@ -1123,6 +1123,15 @@ the runtime's `apk add` runs as arm64, so an x86 build machine needs binfmt/qemu
 (`qemu-user-static`); `make image` says so when it is missing. Building on the Pi itself
 also works (`make image`).
 
+As built on a Raspberry Pi 3 Model B (2026-12-14, Raspberry Pi OS Lite 64-bit, Debian 13, 1 GB
+RAM): Debian's `docker.io docker-buildx docker-compose make` packages are enough (buildx
+for the Dockerfile's BuildKit platform arguments); `make image` on the Pi takes about
+9 minutes and gives `fbmon:latest` (42 MB), so no tag step is needed. Raspberry Pi OS
+boots with `cgroup_disable=memory`, so `docker stats` shows 0 B memory; read the RSS
+with `ps -C fbmon -o rss`. Imager may set up Wi-Fi: turn it off for a wired watch
+(`nmcli radio wifi off` and `connection.autoconnect no` on the Wi-Fi connection), or
+the second default route hides a cable fault.
+
 ### 11.7 Network watch — home or office network (ADR 007)
 
 On an always-on, wired Linux machine (PC, NAS or Raspberry Pi) in the network.
@@ -1207,4 +1216,8 @@ modules:
 - Network watch (ADR 007): traceroute from the container with only CAP_NET_RAW
   (raw ICMP socket for TTL-exceeded replies); home routers that rate-limit or drop
   TTL-exceeded or echo replies (the `isp` hop may stay unknown); arm64 image on a
-  Raspberry Pi 4/5.
+  Raspberry Pi 4/5. Checked on a Raspberry Pi 3 Model B (2026-12-14, §11.6): traceroute works
+  with CAP_NET_RAW only (7 hops to 1.1.1.1); discovery skips a private second router
+  (10.1.201.1) and takes the first public hop as `isp`; unplugging the cable for 3m20s
+  gave one incident and R14 "This machine's own network link was down" at 90 %; after
+  33 minutes fbmon used 27 MB RSS, 1.3 % CPU and 5.6 MB of data.
