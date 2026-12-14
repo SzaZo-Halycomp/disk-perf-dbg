@@ -1116,10 +1116,6 @@ docker load < /mnt/<pool>/fbmon/fbmon.tar.gz
 
 (Alternative: push to a private registry or GHCR and reference it in `image:`.)
 
-`make image` also tags the image `fbmon:<version>` (ADR 008, e.g. `fbmon:v0.1.0`):
-save and load that tag too, and keep the previous one on the NAS to go back to it.
-A copy without `.git` (`git archive`) needs `make image VERSION=v0.1.0`.
-
 For a Raspberry Pi (64-bit OS): `make image PLATFORM=linux/arm64` (ADR 007), tagged
 `fbmon:arm64`, then `docker save` / `docker load` as above and
 `docker tag fbmon:arm64 fbmon:latest` on the Pi. Go cross-compiles on the build machine;
@@ -1135,6 +1131,10 @@ boots with `cgroup_disable=memory`, so `docker stats` shows 0 B memory; read the
 with `ps -C fbmon -o rss`. Imager may set up Wi-Fi: turn it off for a wired watch
 (`nmcli radio wifi off` and `connection.autoconnect no` on the Wi-Fi connection), or
 the second default route hides a cable fault.
+
+`make image` also tags the image `fbmon:<version>` (ADR 008, e.g. `fbmon:v0.1.0`):
+save and load that tag too, and keep the previous one on the NAS to go back to it.
+A copy without `.git` (`git archive`) needs `make image VERSION=v0.1.0`.
 
 ### 11.7 Network watch — home or office network (ADR 007)
 
