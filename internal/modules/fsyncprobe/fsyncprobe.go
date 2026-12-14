@@ -30,7 +30,7 @@ const (
 type Module struct {
 	dir         string
 	count       int
-	thresholdMs float64
+	thresholdMs func() float64 // incidents.thresholds.fsync_ms, live (Settings page)
 	env         core.ModuleEnv
 
 	// needMount: in a container, the probe dir must be a mount of its own.
@@ -54,7 +54,7 @@ func New(cfg *core.Config) *Module {
 	return &Module{
 		dir:         mc.String("dir", "/probe"),
 		count:       count,
-		thresholdMs: float64(cfg.Incidents.Thresholds.FsyncMs),
+		thresholdMs: func() float64 { return float64(cfg.Settings().Incidents.Thresholds.FsyncMs) },
 		needMount:   inContainer(),
 	}
 }
@@ -143,6 +143,7 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	}
 	start := m.env.Clock.Now()
 	lat := make([]float64, 0, m.count)
+	thr := m.thresholdMs()
 	var slow []float64
 	for i := 0; i < m.count; i++ {
 		if err := ctx.Err(); err != nil {
@@ -162,7 +163,7 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 			m.afterSync()
 		}
 		lat = append(lat, ms)
-		if m.thresholdMs > 0 && ms > m.thresholdMs {
+		if thr > 0 && ms > thr {
 			slow = append(slow, ms)
 		}
 	}
@@ -197,7 +198,7 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 		for _, ms := range slow {
 			if _, err := b.Tx().ExecContext(ctx,
 				"INSERT INTO fsync_slow(ts, latency_ms, threshold_ms, run_id) VALUES (?, ?, ?, ?)",
-				ts, ms, m.thresholdMs, runID); err != nil {
+				ts, ms, thr, runID); err != nil {
 				return err
 			}
 		}
@@ -208,7 +209,7 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 	}
 	for _, ms := range slow {
 		m.env.Bus.Publish(core.Event{Topic: "probe.fsync_slow", TS: ts, Module: "fsync-probe",
-			Data: map[string]any{"latency_ms": ms, "threshold_ms": m.thresholdMs}})
+			Data: map[string]any{"latency_ms": ms, "threshold_ms": thr}})
 	}
 	if overBudget {
 		return fmt.Errorf("only %d of %d fsyncs fit in the interval (max %.0f ms)", len(lat), m.count, st.max)

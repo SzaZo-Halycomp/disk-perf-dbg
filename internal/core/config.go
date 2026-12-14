@@ -33,6 +33,8 @@ type Config struct {
 	Watch *DiskWatch `yaml:"-"`
 	// Targets is the live ping target list, from modules.ping.targets (ADR 007).
 	Targets *NetTargets `yaml:"-"`
+	// Live is what the Settings page changes: thresholds and retention.
+	Live *LiveSettings `yaml:"-"`
 }
 
 type ServerConfig struct {
@@ -61,17 +63,17 @@ type ReportConfig struct {
 }
 
 type IncidentsConfig struct {
-	BurstMinutes int        `yaml:"burst_minutes"`
-	MarkKeyword  string     `yaml:"mark_keyword"`
-	Thresholds   Thresholds `yaml:"thresholds"`
+	BurstMinutes int        `yaml:"burst_minutes" json:"burst_minutes"`
+	MarkKeyword  string     `yaml:"mark_keyword" json:"mark_keyword"`
+	Thresholds   Thresholds `yaml:"thresholds" json:"thresholds"`
 }
 
 type Thresholds struct {
-	NetServerResponseMs int `yaml:"net_server_response_ms"`
-	ProbeCommitMs       int `yaml:"probe_commit_ms"`
-	ProbeConnectMs      int `yaml:"probe_connect_ms"`
-	FsyncMs             int `yaml:"fsync_ms"`
-	StatementRunningS   int `yaml:"statement_running_s"`
+	NetServerResponseMs int `yaml:"net_server_response_ms" json:"net_server_response_ms"`
+	ProbeCommitMs       int `yaml:"probe_commit_ms" json:"probe_commit_ms"`
+	ProbeConnectMs      int `yaml:"probe_connect_ms" json:"probe_connect_ms"`
+	FsyncMs             int `yaml:"fsync_ms" json:"fsync_ms"`
+	StatementRunningS   int `yaml:"statement_running_s" json:"statement_running_s"`
 }
 
 type DockerConfig struct {
@@ -247,6 +249,7 @@ func ParseConfig(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("modules.ping: %w", err)
 	}
 	cfg.Targets = NewNetTargets(targets)
+	cfg.Live = NewLiveSettings(cfg.loadedSettings())
 	return cfg, nil
 }
 

@@ -160,6 +160,20 @@ func NewDetector(st *store.Store, bus *Bus, sched SchedulerControl, clock Clock,
 	return &Detector{store: st, bus: bus, sched: sched, clock: clock, log: log, cfg: cfg, snapshot: snapshot}
 }
 
+// SetConfig changes thresholds and burst length from now on (Settings page).
+func (d *Detector) SetConfig(cfg IncidentsConfig) {
+	d.mu.Lock()
+	d.cfg = cfg
+	d.mu.Unlock()
+}
+
+func (d *Detector) config() IncidentsConfig {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.cfg
+}
+
+// burst is the profile hold after a trigger; d.mu must be held.
 func (d *Detector) burst() time.Duration {
 	m := d.cfg.BurstMinutes
 	if m <= 0 {
@@ -206,7 +220,7 @@ func (d *Detector) Run(ctx context.Context) {
 			d.mu.Unlock()
 			return
 		case ev := <-ch:
-			if f, ok := Classify(ev, d.cfg.Thresholds); ok {
+			if f, ok := Classify(ev, d.config().Thresholds); ok {
 				d.Fire(ctx, f)
 			}
 		case <-tick.C:

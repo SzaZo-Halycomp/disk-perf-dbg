@@ -31,7 +31,7 @@ func TestProbe(t *testing.T) {
 	// A tiny threshold makes every fsync "slow", to test the events.
 	cfg := modtest.Config(t, "incidents:\n  thresholds:\n    fsync_ms: 0\nmodules:\n  fsync-probe: { dir: "+dir+", count: 3 }\n")
 	m := New(cfg)
-	m.thresholdMs = 0.000001
+	m.thresholdMs = func() float64 { return 0.000001 }
 	m.needMount = false // the test may itself run in a container
 	if r := m.Check(ctx); !r.Available {
 		t.Fatalf("check: %s", r.Reason)

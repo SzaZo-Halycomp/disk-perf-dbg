@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"fbmon/internal/store"
 )
@@ -31,13 +32,21 @@ type Runs struct {
 	bus     *Bus
 	clock   Clock
 	log     *slog.Logger
-	keyword string // a mark whose note contains it is a "hang" mark
+	keyword atomic.Pointer[string] // a mark whose note contains it is a "hang" mark
 
 	mu sync.Mutex // serializes start/stop
 }
 
 func NewRuns(st *store.Store, sched *Scheduler, bus *Bus, clock Clock, log *slog.Logger, markKeyword string) *Runs {
-	return &Runs{store: st, sched: sched, bus: bus, clock: clock, log: log, keyword: strings.ToLower(markKeyword)}
+	r := &Runs{store: st, sched: sched, bus: bus, clock: clock, log: log}
+	r.SetMarkKeyword(markKeyword)
+	return r
+}
+
+// SetMarkKeyword changes the "hang" keyword from now on (Settings page).
+func (r *Runs) SetMarkKeyword(k string) {
+	k = strings.ToLower(k)
+	r.keyword.Store(&k)
 }
 
 // Update renames a run, changes its notes or its keep flag (SPEC §4.1).
@@ -165,7 +174,7 @@ func (r *Runs) AddMark(ctx context.Context, note, source string, ts int64) (stor
 	}
 	data := map[string]any{"mark_id": m.ID, "note": m.Note}
 	r.bus.Publish(Event{Topic: "mark.added", TS: m.TS, Data: data})
-	if r.keyword != "" && strings.Contains(strings.ToLower(note), r.keyword) {
+	if k := *r.keyword.Load(); k != "" && strings.Contains(strings.ToLower(note), k) {
 		r.bus.Publish(Event{Topic: "mark.keyword", TS: m.TS, Data: data})
 	}
 	return m, nil

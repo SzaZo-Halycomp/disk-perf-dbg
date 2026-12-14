@@ -45,7 +45,7 @@ body {
 
 button, input, select, textarea { font: inherit; color: inherit; }
 
-button, select, input[type="text"], input[type="datetime-local"], textarea {
+button, select, input[type="text"], input[type="number"], input[type="datetime-local"], textarea {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -176,6 +176,10 @@ table.plain.kv th { text-transform: none; font-size: 13px; letter-spacing: 0; pa
 
 form.inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 form.inline input[type="text"] { min-width: 220px; }
+
+/* Settings */
+.num-input { width: 96px; text-align: right; font-variant-numeric: tabular-nums; }
+.settings-actions { margin-top: 12px; }
 
 /* Timeline */
 

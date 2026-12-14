@@ -22,11 +22,10 @@ const cleanupEvery = 10 * time.Minute // delete rows older than an hour this oft
 
 // Module is the fb-probe module.
 type Module struct {
-	fb        *firebird.Client
-	dbPath    string
-	commitMs  float64
-	connectMs float64
-	env       core.ModuleEnv
+	fb     *firebird.Client
+	dbPath string
+	th     func() core.Thresholds // live (Settings page)
+	env    core.ModuleEnv
 
 	mu          sync.Mutex
 	ready       bool // probe database exists and has its table
@@ -41,8 +40,7 @@ func New(cfg *core.Config, fb *firebird.Client) *Module {
 	if path == "" && cfg.Firebird != nil && cfg.Firebird.Database != "" {
 		path = firebird.SiblingPath(cfg.Firebird.Database, "fbmon_probe.fdb")
 	}
-	th := cfg.Incidents.Thresholds
-	return &Module{fb: fb, dbPath: path, commitMs: float64(th.ProbeCommitMs), connectMs: float64(th.ProbeConnectMs)}
+	return &Module{fb: fb, dbPath: path, th: func() core.Thresholds { return cfg.Settings().Incidents.Thresholds }}
 }
 
 func (*Module) Name() string  { return "fb-probe" }
@@ -199,7 +197,8 @@ func (m *Module) probe(ctx context.Context) result {
 	db.SetMaxOpenConns(1)
 
 	t0 = time.Now()
-	stopConnWatch := m.watch("connect", m.connectMs, t0) // connect + SELECT 1
+	th := m.th()
+	stopConnWatch := m.watch("connect", float64(th.ProbeConnectMs), t0) // connect + SELECT 1
 	defer stopConnWatch()
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -227,7 +226,7 @@ func (m *Module) probe(ctx context.Context) result {
 	}
 	r.insertMs = ms(time.Since(t0))
 	t0 = time.Now()
-	stopCommitWatch := m.watch("commit", m.commitMs, t0)
+	stopCommitWatch := m.watch("commit", float64(th.ProbeCommitMs), t0)
 	defer stopCommitWatch()
 	if err := tx.Commit(); err != nil {
 		return fail("commit", &r.commitMs, err)
@@ -245,12 +244,14 @@ func (m *Module) store(ctx context.Context, ts int64, r result) error {
 		errText string
 	}
 	var slows []slow
+	th := m.th()
+	connectMs, commitMs := float64(th.ProbeConnectMs), float64(th.ProbeCommitMs)
 	// SPEC §4.3: the trigger is connect + SELECT 1.
-	if conn := r.connectMs + max(r.selectMs, 0); r.connectMs >= 0 && m.connectMs > 0 && conn > m.connectMs {
-		slows = append(slows, slow{"connect", conn, m.connectMs, ""})
+	if conn := r.connectMs + max(r.selectMs, 0); r.connectMs >= 0 && connectMs > 0 && conn > connectMs {
+		slows = append(slows, slow{"connect", conn, connectMs, ""})
 	}
-	if r.commitMs >= 0 && m.commitMs > 0 && r.commitMs > m.commitMs {
-		slows = append(slows, slow{"commit", r.commitMs, m.commitMs, ""})
+	if r.commitMs >= 0 && commitMs > 0 && r.commitMs > commitMs {
+		slows = append(slows, slow{"commit", r.commitMs, commitMs, ""})
 	}
 	if r.err != nil {
 		v := -1.0

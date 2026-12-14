@@ -153,7 +153,7 @@ func (en *Engine) EvaluateWindow(ctx context.Context, from, to int64, in *store.
 
 func (en *Engine) window(ctx context.Context, data *Data, avail map[string]bool, label string, from, to int64,
 	in *store.Incident, marks []store.Mark) Window {
-	env := &Env{ctx: ctx, Data: data, From: from, To: to, Th: en.cfg.Incidents.Thresholds, Avail: avail,
+	env := &Env{ctx: ctx, Data: data, From: from, To: to, Th: en.cfg.Settings().Incidents.Thresholds, Avail: avail,
 		Marks: marks, Incident: in, Log: func(err error) { en.log.Warn("report rule data", "err", err) }}
 	nl, _ := en.cfg.Module("net-latency")
 	env.ClientGapMs = float64(nl.Int("client_gap_ms", 5000))

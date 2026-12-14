@@ -24,7 +24,7 @@ import (
 type Module struct {
 	fb     *firebird.Client
 	sqlMax int
-	longMs int64 // incident trigger: a statement running longer (SPEC §4.3)
+	longMs func() int64 // incident trigger: a statement running longer (SPEC §4.3), live
 	env    core.ModuleEnv
 
 	prev     dbStats
@@ -39,7 +39,9 @@ func New(cfg *core.Config, fb *firebird.Client) *Module {
 	if n < 100 || n > 30000 {
 		n = 2000
 	}
-	return &Module{fb: fb, sqlMax: n, longMs: int64(cfg.Incidents.Thresholds.StatementRunningS) * 1000}
+	return &Module{fb: fb, sqlMax: n, longMs: func() int64 {
+		return int64(cfg.Settings().Incidents.Thresholds.StatementRunningS) * 1000
+	}}
 }
 
 func (*Module) Name() string  { return "fb-mon" }
@@ -377,12 +379,13 @@ func (m *Module) Collect(ctx context.Context, profile core.Profile) error {
 // publishLong publishes the longest running statement when it runs longer
 // than the incident threshold (fb.long_statement, SPEC §4.3).
 func (m *Module) publishLong(s snapshot, ts int64) {
-	if m.longMs <= 0 {
+	longMs := m.longMs()
+	if longMs <= 0 {
 		return
 	}
 	var long *statement
 	for i := range s.stmts {
-		if st := &s.stmts[i]; st.durationMs >= m.longMs && (long == nil || st.durationMs > long.durationMs) {
+		if st := &s.stmts[i]; st.durationMs >= longMs && (long == nil || st.durationMs > long.durationMs) {
 			long = st
 		}
 	}

@@ -197,6 +197,13 @@ How it works:
 - A database made before M9 has no auto_vacuum: it reuses its free pages for new rows,
   so it stops growing but does not shrink. fbmon never runs `VACUUM` by itself: on a
   1.2 GB database it blocked every write for about two minutes (k3s-1).
+- **Compact database** (Settings page, `POST /api/store/compact`) runs `VACUUM` on request:
+  it gives the free pages back to the disk and turns on incremental auto_vacuum in a pre-M9
+  database. It holds the only connection, so collection and the UI wait until it ends
+  (40 s for 1.2 GB on the dev host; collectors log `context deadline exceeded` meanwhile).
+  It runs in the background (answer 202; a second request gets 409) and is refused when the
+  disk has less free space than the file's size. `GET /api/settings` shows `db.compacting`
+  and `last_compact`.
 - The Timeline reads the rollups before the raw cutoff (the last delete's
   `now - raw_retention_days`) and raw points after it. Reports and rules read raw points
   only, so a report on an older range has only what was kept.
@@ -889,7 +896,7 @@ Single-page app, dark/light theme, English. Top bar: current profile
 | **Reports** | Generate for run/incident/range (optional name, anonymize clients); list with the top verdict; open HTML; download ZIP; delete. |
 | **Network** | Network watch targets (ADR 007): name, layer, via, watched, up/down since, last RTT; suggestions from the gateway, traceroute and neighbour table. Saved to YAML. |
 | **Modules** | Each module: enabled toggle, available/unavailable + reason, last collect time, last error, intervals. Changes saved to YAML and applied live. |
-| **Settings** | Thresholds, retention, Firebird connection test button, Docker test button. |
+| **Settings** | Incident thresholds (0 = off), burst window, mark keyword, retention (saved to YAML, comments kept, applied live: thresholds from the next event or cycle, retention at the next nightly cleanup); Firebird connection test; Docker test (socket, running containers, `firebird.container`); database size, free pages, WAL, disk free, auto_vacuum, **Compact database** button (§4.4). API: `GET/PUT /api/settings`, `POST /api/docker/test`, `POST /api/store/compact`. |
 | **/mark** | Minimal page for bookmarks on client PCs. |
 
 ## 10. Safety rules (must hold)
