@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"log/slog"
+	"math"
 	"time"
 
 	"fbmon/internal/store"
@@ -147,11 +148,11 @@ func (r *Retention) Cleanup(ctx context.Context) {
 			}
 		}
 	}
-	vacuumed, err := r.store.Maintain(ctx)
+	freeMB, err := r.store.Maintain(ctx)
 	if err != nil && ctx.Err() == nil {
 		r.log.Warn("cleanup: maintenance failed", "err", err)
 		failed = true
 	}
 	r.log.Info("cleanup done", "rollup_rows", rolled, "deleted_rows", deleted,
-		"vacuumed", vacuumed, "failed", failed, "took", r.clock.Now().Sub(start).Round(time.Millisecond).String())
+		"free_mb", math.Round(freeMB*10)/10, "failed", failed, "took", r.clock.Now().Sub(start).Round(time.Millisecond).String())
 }

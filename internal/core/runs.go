@@ -14,6 +14,15 @@ import (
 // ErrNoActiveRun is returned when a run is stopped while none is active.
 var ErrNoActiveRun = errors.New("no active run")
 
+// ErrInvalidRun is returned for an edit with an empty or too long field.
+var ErrInvalidRun = errors.New("invalid run")
+
+// Longest run name and notes, as the Runs page allows.
+const (
+	MaxRunName  = 200
+	MaxRunNotes = 2000
+)
+
 // Runs handles runs (SPEC §4.1), the profile switch that goes with them, and
 // marks (SPEC §4.2).
 type Runs struct {
@@ -29,6 +38,32 @@ type Runs struct {
 
 func NewRuns(st *store.Store, sched *Scheduler, bus *Bus, clock Clock, log *slog.Logger, markKeyword string) *Runs {
 	return &Runs{store: st, sched: sched, bus: bus, clock: clock, log: log, keyword: strings.ToLower(markKeyword)}
+}
+
+// Update renames a run, changes its notes or its keep flag (SPEC §4.1).
+func (r *Runs) Update(ctx context.Context, id int64, c store.RunChange) (store.Run, error) {
+	if c.Name != nil {
+		n := strings.TrimSpace(*c.Name)
+		if n == "" || len(n) > MaxRunName {
+			return store.Run{}, fmt.Errorf("%w: the name must be 1..%d characters", ErrInvalidRun, MaxRunName)
+		}
+		c.Name = &n
+	}
+	if c.Notes != nil {
+		n := strings.TrimSpace(*c.Notes)
+		if len(n) > MaxRunNotes {
+			return store.Run{}, fmt.Errorf("%w: notes may be at most %d characters", ErrInvalidRun, MaxRunNotes)
+		}
+		c.Notes = &n
+	}
+	run, err := r.store.UpdateRun(ctx, id, c)
+	if err != nil {
+		return run, err
+	}
+	if c.Keep != nil {
+		r.log.Info("run keep flag", "run", run.ID, "keep", run.Keep)
+	}
+	return run, nil
 }
 
 // Resume restores the profile of a run that was active when fbmon stopped.

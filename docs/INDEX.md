@@ -5,6 +5,7 @@ Every doc in this repo is listed here. When you add a file under `docs/`, add a 
 | File | What's in it | Read it when |
 | --- | --- | --- |
 | [SPEC.md](SPEC.md) | fbmon specification: purpose, modules, data model, reports, deployment | Before designing or changing anything |
+| [lessons.md](lessons.md) | Lessons learned, by area: non-obvious problems and their fixes (ADR 026) | Before working on an area; when a problem looks familiar |
 | [decisions/TEMPLATE.md](decisions/TEMPLATE.md) | Empty ADR to copy | Writing a new decision |
 | [decisions/001-adopt-team-workflow.md](decisions/001-adopt-team-workflow.md) | We use the team workflow | Wondering why the rules exist |
 | [decisions/002-trace-over-services-api.md](decisions/002-trace-over-services-api.md) | fb-trace uses the Services API instead of docker exec fbtracemgr | Changing how the trace session is run |

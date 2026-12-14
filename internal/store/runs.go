@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 )
 
 // ErrNotFound is returned when a row asked for by id does not exist.
@@ -167,4 +168,111 @@ func (s *Store) ListMarks(ctx context.Context, from, to int64) ([]Mark, error) {
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// RunChange is an edit of a run; nil fields stay as they are.
+type RunChange struct {
+	Name  *string `json:"name"`
+	Notes *string `json:"notes"`
+	Keep  *bool   `json:"keep"`
+}
+
+// UpdateRun applies c to the run with id and returns the run.
+func (s *Store) UpdateRun(ctx context.Context, id int64, c RunChange) (Run, error) {
+	var notes, keep any
+	if c.Notes != nil {
+		notes = nullIfEmpty(*c.Notes)
+	}
+	if c.Keep != nil {
+		keep = 0
+		if *c.Keep {
+			keep = 1
+		}
+	}
+	// A NULL argument keeps the column; notes may be set to NULL (cleared)
+	// only through the flag.
+	res, err := s.db.ExecContext(ctx, `UPDATE run SET
+		name = COALESCE(?, name),
+		notes = CASE WHEN ? THEN ? ELSE notes END,
+		keep = COALESCE(?, keep)
+		WHERE id = ?`, c.Name, c.Notes != nil, notes, keep, id)
+	if err != nil {
+		return Run{}, fmt.Errorf("update run: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Run{}, fmt.Errorf("run %d: %w", id, ErrNotFound)
+	}
+	return s.GetRun(ctx, id)
+}
+
+// MetricStats summarizes one metric over a time range. Percentiles come
+// from the raw points; when those are gone (past retention) only Avg and
+// Max are given, from the 1-minute rollups, and FromRollups is set.
+type MetricStats struct {
+	Count       int64    `json:"count"`
+	Avg         float64  `json:"avg"`
+	P50         *float64 `json:"p50,omitempty"`
+	P95         *float64 `json:"p95,omitempty"`
+	P99         *float64 `json:"p99,omitempty"`
+	Max         float64  `json:"max"`
+	FromRollups bool     `json:"from_rollups,omitempty"`
+}
+
+// RangeStats returns the statistics of every metric with data between from
+// and to (inclusive), keyed by metric id, and the metrics themselves.
+func (s *Store) RangeStats(ctx context.Context, from, to int64) ([]Metric, map[int64]MetricStats, error) {
+	metrics, err := s.metrics(ctx, "", nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := map[int64]MetricStats{}
+	var vals []float64
+	for _, m := range metrics {
+		vals = vals[:0]
+		err := func() error {
+			rows, err := s.db.QueryContext(ctx,
+				"SELECT value FROM point WHERE metric_id = ? AND ts BETWEEN ? AND ? ORDER BY value", m.ID, from, to)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var v float64
+				if err := rows.Scan(&v); err != nil {
+					return err
+				}
+				vals = append(vals, v)
+			}
+			return rows.Err()
+		}()
+		if err != nil {
+			return nil, nil, fmt.Errorf("stats of %s: %w", m.Name, err)
+		}
+		if len(vals) > 0 {
+			sum := 0.0
+			for _, v := range vals {
+				sum += v
+			}
+			out[m.ID] = MetricStats{Count: int64(len(vals)), Avg: sum / float64(len(vals)),
+				P50: rank(vals, 0.50), P95: rank(vals, 0.95), P99: rank(vals, 0.99), Max: vals[len(vals)-1]}
+			continue
+		}
+		var cnt sql.NullInt64
+		var avg, mx sql.NullFloat64
+		if err := s.db.QueryRowContext(ctx, `SELECT SUM(cnt), SUM(avg * cnt) / SUM(cnt), MAX(max) FROM point_1m
+			WHERE metric_id = ? AND ts BETWEEN ? AND ?`, m.ID, from, to).Scan(&cnt, &avg, &mx); err != nil {
+			return nil, nil, fmt.Errorf("rollup stats of %s: %w", m.Name, err)
+		}
+		if cnt.Valid && cnt.Int64 > 0 {
+			out[m.ID] = MetricStats{Count: cnt.Int64, Avg: avg.Float64, Max: mx.Float64, FromRollups: true}
+		}
+	}
+	return metrics, out, nil
+}
+
+// rank is the q-quantile of sorted values, nearest rank.
+func rank(sorted []float64, q float64) *float64 {
+	i := int(math.Ceil(q*float64(len(sorted)))) - 1
+	v := sorted[max(0, min(i, len(sorted)-1))]
+	return &v
 }

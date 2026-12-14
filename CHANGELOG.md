@@ -9,8 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Retention and rollups (SPEC §4.4, M9): every hour the raw points are rolled up into
   1-minute rows; every night at 03:00, and at start, data past `raw_retention_days` /
   `rollup_retention_days` is deleted (kept runs and incident windows stay) and the
-  database is optimized and vacuumed. The Timeline shows the rollups for older ranges.
-  Until now nothing was ever deleted.
+  database is optimized (a database made since then also gives free space back). The
+  Timeline shows the rollups for older ranges. Until now nothing was ever deleted.
 
 ## [0.1.0] - 2026-12-14
 

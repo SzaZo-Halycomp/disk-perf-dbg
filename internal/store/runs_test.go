@@ -140,3 +140,61 @@ func TestQueryEvents(t *testing.T) {
 		t.Error("bad column name accepted")
 	}
 }
+
+func TestUpdateRun(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	r, err := s.StartRun(ctx, "first", "some notes", "detailed", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, keep := "renamed", true
+	got, err := s.UpdateRun(ctx, r.ID, RunChange{Name: &name, Keep: &keep})
+	if err != nil || got.Name != "renamed" || !got.Keep || got.Notes != "some notes" {
+		t.Fatalf("rename + keep: %+v %v", got, err)
+	}
+	empty, off := "", false
+	got, err = s.UpdateRun(ctx, r.ID, RunChange{Notes: &empty, Keep: &off})
+	if err != nil || got.Name != "renamed" || got.Keep || got.Notes != "" {
+		t.Fatalf("clear notes, unkeep: %+v %v", got, err)
+	}
+	if _, err := s.UpdateRun(ctx, 999, RunChange{Name: &name}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown run: %v", err)
+	}
+}
+
+func TestRangeStats(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	pts := map[int64]float64{}
+	for i := int64(1); i <= 100; i++ {
+		pts[i*1000] = float64(i)
+	}
+	writePoints(t, s, "cpu", pts)
+	writePoints(t, s, "mem", map[int64]float64{0: 5, 30_000: 7}) // rolled up, then raw deleted
+	if _, err := s.Rollup(ctx, 2*minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("DELETE FROM point WHERE metric_id = (SELECT id FROM metric WHERE name = 'mem')"); err != nil {
+		t.Fatal(err)
+	}
+	metrics, stats, err := s.RangeStats(ctx, 0, 200_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]int64{}
+	for _, m := range metrics {
+		ids[m.Name] = m.ID
+	}
+	cpu := stats[ids["cpu"]]
+	if cpu.Count != 100 || cpu.Avg != 50.5 || *cpu.P50 != 50 || *cpu.P95 != 95 || *cpu.P99 != 99 || cpu.Max != 100 || cpu.FromRollups {
+		t.Errorf("cpu: %+v", cpu)
+	}
+	mem := stats[ids["mem"]]
+	if mem.Count != 2 || mem.Avg != 6 || mem.Max != 7 || !mem.FromRollups || mem.P95 != nil {
+		t.Errorf("mem from rollups: %+v", mem)
+	}
+	if _, _, err := s.RangeStats(ctx, 500_000, 600_000); err != nil {
+		t.Fatal(err)
+	}
+}
