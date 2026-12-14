@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"math"
+	"sync"
 	"time"
 
 	"fbmon/internal/store"
@@ -19,6 +20,7 @@ import (
 type Retention struct {
 	store  *store.Store
 	tables func() []store.EventTable // module tables (Manager.RetainedTables)
+	mu     sync.Mutex
 	cfg    StorageConfig
 	loc    *time.Location
 	clock  Clock
@@ -42,6 +44,13 @@ func NewRetention(st *store.Store, tables func() []store.EventTable, cfg Storage
 		loc = time.Local
 	}
 	return &Retention{store: st, tables: tables, cfg: cfg, loc: loc, clock: clock, log: log}
+}
+
+// SetDays changes the retention from the next cleanup on (Settings page).
+func (r *Retention) SetDays(raw, rollup int) {
+	r.mu.Lock()
+	r.cfg.RawRetentionDays, r.cfg.RollupRetentionDays = raw, rollup
+	r.mu.Unlock()
 }
 
 // Run rolls up once an hour and cleans up once a night until ctx ends. It
@@ -89,8 +98,11 @@ func (r *Retention) Cleanup(ctx context.Context) {
 	start := r.clock.Now()
 	now := start.UnixMilli()
 	day := int64(24 * time.Hour / time.Millisecond)
-	rawCut := now - int64(r.cfg.RawRetentionDays)*day
-	longCut := now - int64(r.cfg.RollupRetentionDays)*day
+	r.mu.Lock()
+	cfg := r.cfg
+	r.mu.Unlock()
+	rawCut := now - int64(cfg.RawRetentionDays)*day
+	longCut := now - int64(cfg.RollupRetentionDays)*day
 
 	rolled, err := r.store.Rollup(ctx, start.Add(-rollupLag).UnixMilli())
 	if err != nil {

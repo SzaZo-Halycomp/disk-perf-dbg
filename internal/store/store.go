@@ -19,11 +19,14 @@ import (
 
 // Store is the SQLite database.
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 
 	mu        sync.Mutex
 	metricIDs map[metricKey]int64
 	rawCutoff atomic.Int64 // see RawCutoff
+	// compacting is set while Compact runs (one at a time).
+	compacting atomic.Bool
 }
 
 type metricKey struct{ module, name, labels string }
@@ -53,7 +56,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetConnMaxIdleTime(0)
 
-	s := &Store{db: db, metricIDs: make(map[metricKey]int64)}
+	s := &Store{db: db, path: path, metricIDs: make(map[metricKey]int64)}
 	if err := s.Ping(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)

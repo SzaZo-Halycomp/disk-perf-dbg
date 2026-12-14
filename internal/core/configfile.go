@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"gopkg.in/yaml.v3"
 )
@@ -92,6 +93,41 @@ func SetPingTargetsInFile(path string, list []NetTarget) error {
 		}
 		return nil
 	})
+}
+
+// SetSettingsInFile saves the Settings page's values (incidents and
+// storage retention) in the YAML file at path, like SetModuleEnabledInFile.
+func SetSettingsInFile(path string, st Settings) error {
+	return editConfigFile(path, func(root *yaml.Node) error {
+		storage := mappingChild(root, "storage", 0)
+		setInt(storage, "raw_retention_days", st.RawRetentionDays)
+		setInt(storage, "rollup_retention_days", st.RollupRetentionDays)
+		inc := mappingChild(root, "incidents", 0)
+		setInt(inc, "burst_minutes", st.Incidents.BurstMinutes)
+		setScalar(inc, "mark_keyword", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: st.Incidents.MarkKeyword})
+		th := mappingChild(inc, "thresholds", 0)
+		t := st.Incidents.Thresholds
+		setInt(th, "net_server_response_ms", t.NetServerResponseMs)
+		setInt(th, "probe_commit_ms", t.ProbeCommitMs)
+		setInt(th, "probe_connect_ms", t.ProbeConnectMs)
+		setInt(th, "fsync_ms", t.FsyncMs)
+		setInt(th, "statement_running_s", t.StatementRunningS)
+		return nil
+	})
+}
+
+func setInt(m *yaml.Node, key string, v int) {
+	setScalar(m, key, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(v)})
+}
+
+// setScalar sets key in mapping m to v, keeping the comments of an old value.
+func setScalar(m *yaml.Node, key string, v *yaml.Node) {
+	if old := mapValue(m, key); old != nil {
+		v.LineComment, v.HeadComment, v.FootComment = old.LineComment, old.HeadComment, old.FootComment
+		*old = *v
+		return
+	}
+	m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, v)
 }
 
 // editConfigFile reads the YAML file at path (or starts an empty one),

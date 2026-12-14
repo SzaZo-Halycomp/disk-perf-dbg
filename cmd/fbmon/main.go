@@ -99,6 +99,9 @@ func run() int {
 	cfg.Targets.SetPersist(func(list []core.NetTarget) error {
 		return core.SetPingTargetsInFile(*configPath, list)
 	})
+	cfg.Live.SetPersist(func(s core.Settings) error {
+		return core.SetSettingsInFile(*configPath, s)
+	})
 	runs := core.NewRuns(st, mgr.Scheduler(), bus, core.SystemClock, log, cfg.Incidents.MarkKeyword)
 	// Resume before the modules start, so their first cycle already uses
 	// the run's profile.
@@ -122,7 +125,19 @@ func run() int {
 	if cfg.Server.Timezone != "" {
 		loc, _ = time.LoadLocation(cfg.Server.Timezone) // checked by the config
 	}
-	go core.NewRetention(st, mgr.RetainedTables, cfg.Storage, loc, core.SystemClock, log).Run(ctx)
+	retention := core.NewRetention(st, mgr.RetainedTables, cfg.Storage, loc, core.SystemClock, log)
+	go retention.Run(ctx)
+
+	// The Settings page changes these live (SPEC §9).
+	cfg.Live.OnChange(func(s core.Settings) {
+		detector.SetConfig(s.Incidents)
+		runs.SetMarkKeyword(s.Incidents.MarkKeyword)
+		retention.SetDays(s.RawRetentionDays, s.RollupRetentionDays)
+	})
+	settings := &web.SettingsDeps{Live: cfg.Live, Docker: dk}
+	if cfg.Firebird != nil {
+		settings.FirebirdContainer = cfg.Firebird.Container
+	}
 
 	// Reports (SPEC §7): written next to the database.
 	engine := report.NewEngine(st, cfg, core.SystemClock, log)
@@ -136,6 +151,7 @@ func run() int {
 		Incidents: detector,
 		Reports:   reports,
 		Firebird:  fb,
+		Settings:  settings,
 		Disks:     &web.DisksDeps{Watch: cfg.Watch, Sys: cfg.Host.Sys, DevDir: cfg.Disks.DevDir},
 		Network:   &web.NetworkDeps{Targets: cfg.Targets, Proc: cfg.Host.Proc},
 		Clock:     core.SystemClock,
