@@ -125,6 +125,8 @@ discovery (gateway, traceroute ISP hop, public defaults), neighbour suggestions,
 R14 naming that part; unplugging this machine's cable gives "this machine's link".
 ✔ No address-range or port probing (SPEC §10 rule 8); no MAC address in a report ZIP.
 ✔ On a Raspberry Pi 4/5: runs, light profile within the resource target.
+Accepted 2026-12-14: lab scenarios on k3s-1, cable test and resources on a Raspberry Pi 3
+(SPEC §11.6); optional Pi tests (LAN device, router restart) not run.
 
 **Later (not now):** windows-agent (`/api/agent/v1`), mysql modules,
 notifications, `/metrics` endpoint, server-side PDF.

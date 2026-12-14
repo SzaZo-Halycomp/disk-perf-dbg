@@ -34,6 +34,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   else off), `make image PLATFORM=linux/arm64` for a Raspberry Pi (image `fbmon:arm64`),
   and a network lab (`make netlab-up`, `deploy/netlab/`) with the scenarios
   `routerdown`, `ispdown`, `dnsdown` and `lanbox`.
+- Network watch accepted on a Raspberry Pi 3 (M10): built on the Pi with Debian's Docker
+  packages, unplugging its cable is reported as "This machine's own network link was down",
+  and it runs in 27 MB of memory at about 1.3 % CPU. SPEC §11.6 has the Pi notes
+  (Wi-Fi off, memory shown by `ps`, not `docker stats`).
 - fbmon M2 modules: `host` (CPU user/system/iowait/steal, load, memory/swap, PSI
   avg10 and share of the interval from the totals), `disks` (iostat -x values per
   device including flushes f/s and f_await, device model/rotational/size as events),
