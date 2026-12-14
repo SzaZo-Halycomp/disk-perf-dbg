@@ -93,6 +93,56 @@ func (e *apiEnv) do(method, path, body string, wantCode int, out any) {
 	}
 }
 
+func TestRunEditAndCompareAPI(t *testing.T) {
+	e := newAPIEnv(t)
+	ctx := context.Background()
+	var a, b store.Run
+	e.do("POST", "/api/runs", `{"name":"before"}`, 201, &a)
+	e.do("POST", "/api/runs/stop", "", 200, &a)
+	time.Sleep(5 * time.Millisecond) // the runs must not share a millisecond
+	e.do("POST", "/api/runs", `{"name":"after"}`, 201, &b)
+	time.Sleep(5 * time.Millisecond)
+
+	var got store.Run
+	e.do("PATCH", fmt.Sprintf("/api/runs/%d", a.ID), `{"name":"  before NVMe ","notes":"old disk","keep":true}`, 200, &got)
+	if got.Name != "before NVMe" || got.Notes != "old disk" || !got.Keep {
+		t.Errorf("patched run %+v", got)
+	}
+	e.do("PATCH", fmt.Sprintf("/api/runs/%d", a.ID), `{"name":"   "}`, 400, nil)
+	e.do("PATCH", fmt.Sprintf("/api/runs/%d", a.ID), `{"name":"`+strings.Repeat("x", core.MaxRunName+1)+`"}`, 400, nil)
+	e.do("PATCH", "/api/runs/999", `{"keep":true}`, 404, nil)
+	e.do("PATCH", "/api/runs/x", `{"keep":true}`, 400, nil)
+
+	// One point in each run, of a metric only these two runs have.
+	for _, r := range []store.Run{a, b} {
+		ts := r.StartedAt
+		if err := e.st.WriteBatch(ctx, func(bt *store.Batch) error {
+			return bt.Point(store.Point{Module: "test", Name: "cmp.metric", TS: ts, Value: float64(r.ID)})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var cmp compareResponse
+	e.do("GET", fmt.Sprintf("/api/runs/compare?a=%d&b=%d", a.ID, b.ID), "", 200, &cmp)
+	if cmp.A.ID != a.ID || cmp.B.ID != b.ID {
+		t.Fatalf("compare runs %+v %+v", cmp.A, cmp.B)
+	}
+	found := false
+	for _, m := range cmp.Metrics {
+		if m.Name == "cmp.metric" {
+			found = true
+			if m.A == nil || m.B == nil || m.A.Max != float64(a.ID) || m.B.Max != float64(b.ID) {
+				t.Errorf("cmp.metric row %+v a=%+v b=%+v", m, m.A, m.B)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("cmp.metric missing from %d rows", len(cmp.Metrics))
+	}
+	e.do("GET", "/api/runs/compare?a=1", "", 400, nil)
+	e.do("GET", fmt.Sprintf("/api/runs/compare?a=%d&b=999", a.ID), "", 404, nil)
+}
+
 func TestRunAndProfileAPI(t *testing.T) {
 	e := newAPIEnv(t)
 	var st statusResponse

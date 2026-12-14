@@ -1,24 +1,23 @@
 # Status: szazo
 
-- **Updated:** 2026-12-14 18:10 on k3s-1
-- **Branch:** wip/szazo/m9-retention
+- **Updated:** 2026-12-14 18:55 on k3s-1
+- **Branch:** wip/szazo/m9-runs
 - **Last session note:** team/sessions/2026-12/2026-12-14-szazo-m10-wrapup.md
 
 ## Now (claimed)
 
-- M9 hardening, PR 1: retention and rollups (SPEC §4.4)
+- M9 hardening, PR 2: runs (keep, rename, notes, compare); PR #23 (retention) merged
 - M9 24 h soak on Truenas-Mohai (v0.1.0): sampler `/mnt/MohaiPool/fbmon/soak.sh` writes `soak.tsv` every 10 min until about 2026-12-15 19:00
 
 ## Next
 
-1. M9 PR 2, runs: set the keep flag, rename, edit notes, compare two runs (SPEC §9 Runs).
-2. M9 PR 3, Settings page: thresholds, retention, Docker test button.
-3. M9 PR 4: README with TrueNAS SCALE steps; soak and resource results; M9 accepted; release 1.0.0.
-4. Idea (user, 2026-12-14): a debug kit in the image, e.g. `/srv/debug` with instructions for Claude, so Claude Code installed inside a running container can read logs, the database and `/host/proc` to debug fbmon. Plan with the user: path, read-only rules (SPEC §10), what tools it needs on Alpine.
-5. Pi (off since 2026-12-14): deploy v0.1.0 (`git archive v0.1.0`, `make image VERSION=v0.1.0`, `~/netwatch` to `fbmon:v0.1.0`); optional tests (LAN device, router restart).
-6. Watch the HGST in boot-pool (sdc, USB, 276,053 load cycles): `smart.load_cycles_per_h` on Truenas-Mohai (alert > 20/h).
-7. After the backuppool copy (k3s-1): `zpool clear backuppool`, scrub; check R12.
-8. Later: log "disabled in config" for modules that are off and unavailable; Firebird cgroup check on a NAS with Firebird.
+1. M9 PR 3, Settings page: thresholds, retention, Docker test button, "Compact database" (VACUUM, pauses collection: ~2 min on the 1.2 GB test DB).
+2. M9 PR 4: README with TrueNAS SCALE steps; soak and resource results; M9 accepted; release 1.0.0.
+3. Idea (user, 2026-12-14): a debug kit in the image, e.g. `/srv/debug` with instructions for Claude, so Claude Code installed inside a running container can read logs, the database and `/host/proc` to debug fbmon. Plan with the user: path, read-only rules (SPEC §10), what tools it needs on Alpine.
+4. Pi (off since 2026-12-14): deploy v0.1.0 (`git archive v0.1.0`, `make image VERSION=v0.1.0`, `~/netwatch` to `fbmon:v0.1.0`); optional tests (LAN device, router restart).
+5. Watch the HGST in boot-pool (sdc, USB, 276,053 load cycles): `smart.load_cycles_per_h` on Truenas-Mohai (alert > 20/h).
+6. After the backuppool copy (k3s-1): `zpool clear backuppool`, scrub; check R12.
+7. Later: log "disabled in config" for modules that are off and unavailable; Firebird cgroup check on a NAS with Firebird.
 
 ## Blocked / waiting
 

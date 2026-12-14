@@ -37,7 +37,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	// auto_vacuum comes first: a new database frees pages incrementally
 	// only if it is set before anything is written (SPEC §4.4). On an older
-	// database it does nothing until Maintain runs VACUUM once.
+	// database it does nothing (see Maintain).
 	dsn := "file:" + path +
 		"?_pragma=auto_vacuum(INCREMENTAL)" +
 		"&_pragma=journal_mode(WAL)" +

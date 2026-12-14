@@ -23,6 +23,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/runs", s.listRuns)
 	mux.HandleFunc("POST /api/runs", s.startRun)
 	mux.HandleFunc("POST /api/runs/stop", s.stopRun)
+	mux.HandleFunc("PATCH /api/runs/{id}", s.updateRun)
+	mux.HandleFunc("GET /api/runs/compare", s.compareRuns)
 	mux.HandleFunc("GET /api/marks", s.listMarks)
 	mux.HandleFunc("GET /api/incidents", s.listIncidents)
 	mux.HandleFunc("GET /api/incidents/{id}", s.getIncident)
@@ -244,6 +246,91 @@ func (s *Server) stopRun(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, run)
 	}
+}
+
+func (s *Server) updateRun(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		s.fail(w, http.StatusBadRequest, errors.New("run id must be a number"))
+		return
+	}
+	var body store.RunChange
+	if err := readJSON(w, r, &body); err != nil {
+		s.fail(w, http.StatusBadRequest, err)
+		return
+	}
+	run, err := s.deps.Runs.Update(r.Context(), id, body)
+	switch {
+	case errors.Is(err, core.ErrInvalidRun):
+		s.fail(w, http.StatusBadRequest, err)
+	case errors.Is(err, store.ErrNotFound):
+		s.fail(w, http.StatusNotFound, err)
+	case err != nil:
+		s.fail(w, http.StatusInternalServerError, err)
+	default:
+		writeJSON(w, http.StatusOK, run)
+	}
+}
+
+// compareRow is one metric of a run comparison; A or B is nil when that
+// run has no data of it.
+type compareRow struct {
+	store.Metric
+	A *store.MetricStats `json:"a,omitempty"`
+	B *store.MetricStats `json:"b,omitempty"`
+}
+
+type compareResponse struct {
+	A       store.Run    `json:"a"`
+	B       store.Run    `json:"b"`
+	Metrics []compareRow `json:"metrics"`
+}
+
+// compareRuns gives the percentiles of every metric in two runs side by
+// side (SPEC §9 Runs). An active run counts up to now.
+func (s *Server) compareRuns(w http.ResponseWriter, r *http.Request) {
+	var runs [2]store.Run
+	var stats [2]map[int64]store.MetricStats
+	var metrics []store.Metric
+	for i, key := range []string{"a", "b"} {
+		id, err := strconv.ParseInt(r.URL.Query().Get(key), 10, 64)
+		if err != nil {
+			s.fail(w, http.StatusBadRequest, fmt.Errorf("%s must be a run id", key))
+			return
+		}
+		run, err := s.deps.Store.GetRun(r.Context(), id)
+		if errors.Is(err, store.ErrNotFound) {
+			s.fail(w, http.StatusNotFound, err)
+			return
+		}
+		if err != nil {
+			s.fail(w, http.StatusInternalServerError, err)
+			return
+		}
+		to := run.EndedAt
+		if to == 0 {
+			to = core.NowMs(s.deps.Clock)
+		}
+		runs[i] = run
+		if metrics, stats[i], err = s.deps.Store.RangeStats(r.Context(), run.StartedAt, to); err != nil {
+			s.fail(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	resp := compareResponse{A: runs[0], B: runs[1], Metrics: []compareRow{}}
+	for _, m := range metrics {
+		row := compareRow{Metric: m}
+		if st, ok := stats[0][m.ID]; ok {
+			row.A = &st
+		}
+		if st, ok := stats[1][m.ID]; ok {
+			row.B = &st
+		}
+		if row.A != nil || row.B != nil {
+			resp.Metrics = append(resp.Metrics, row)
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) listMarks(w http.ResponseWriter, r *http.Request) {

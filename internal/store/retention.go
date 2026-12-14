@@ -77,9 +77,11 @@ func (s *Store) Rollup(ctx context.Context, upTo int64) (int64, error) {
 		return 0, fmt.Errorf("read rollup state: %w", err)
 	}
 	if !ok {
-		// First rollup: start at the oldest point (one full scan, once).
+		// First rollup: start at the oldest point, found per metric through
+		// the (metric_id, ts) index; a plain MIN(ts) reads the whole table.
 		var oldest sql.NullInt64
-		if err := s.db.QueryRowContext(ctx, "SELECT MIN(ts) FROM point").Scan(&oldest); err != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT MIN(m) FROM
+			(SELECT (SELECT MIN(ts) FROM point WHERE metric_id = metric.id) AS m FROM metric)`).Scan(&oldest); err != nil {
 			return 0, fmt.Errorf("oldest point: %w", err)
 		}
 		from = upTo
@@ -209,30 +211,33 @@ func (s *Store) DeleteOlder(ctx context.Context, table, tsCol string, cutoff int
 	return deleted, nil
 }
 
-// Maintain runs PRAGMA optimize and gives free pages back to the file
-// system. A database made before auto_vacuum was set is rebuilt once with
-// VACUUM, which blocks writes for its duration; vacuumed reports that.
-func (s *Store) Maintain(ctx context.Context) (vacuumed bool, err error) {
+// Maintain runs PRAGMA optimize and, on a database with incremental
+// auto_vacuum (every database made since M9), gives the free pages back to
+// the file system. An older database keeps its free pages and reuses them
+// for new rows, so it stops growing but does not shrink: converting it needs
+// a VACUUM, which blocks every write for minutes on a large file, so it is
+// not done here. freeMB is the free space left inside the file.
+func (s *Store) Maintain(ctx context.Context) (freeMB float64, err error) {
 	if _, err := s.db.ExecContext(ctx, "PRAGMA optimize"); err != nil {
-		return false, fmt.Errorf("optimize: %w", err)
+		return 0, fmt.Errorf("optimize: %w", err)
 	}
 	var mode int
 	if err := s.db.QueryRowContext(ctx, "PRAGMA auto_vacuum").Scan(&mode); err != nil {
-		return false, fmt.Errorf("read auto_vacuum: %w", err)
+		return 0, fmt.Errorf("read auto_vacuum: %w", err)
 	}
-	if mode != autoVacuumIncremental {
-		if _, err := s.db.ExecContext(ctx, "PRAGMA auto_vacuum = INCREMENTAL"); err != nil {
-			return false, fmt.Errorf("set auto_vacuum: %w", err)
+	if mode == autoVacuumIncremental {
+		if _, err := s.db.ExecContext(ctx, "PRAGMA incremental_vacuum"); err != nil {
+			return 0, fmt.Errorf("incremental vacuum: %w", err)
 		}
-		if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
-			return false, fmt.Errorf("vacuum: %w", err)
-		}
-		return true, nil
 	}
-	if _, err := s.db.ExecContext(ctx, "PRAGMA incremental_vacuum"); err != nil {
-		return false, fmt.Errorf("incremental vacuum: %w", err)
+	var free, size int64
+	if err := s.db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&free); err != nil {
+		return 0, fmt.Errorf("read freelist: %w", err)
 	}
-	return false, nil
+	if err := s.db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&size); err != nil {
+		return 0, fmt.Errorf("read page size: %w", err)
+	}
+	return float64(free*size) / (1 << 20), nil
 }
 
 // autoVacuumIncremental is PRAGMA auto_vacuum's value for INCREMENTAL.

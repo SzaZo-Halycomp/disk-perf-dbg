@@ -113,6 +113,12 @@ Example defaults are in §8.
 - The background 24/7 collection is an implicit run named `background`.
 - Start/stop from the UI; starting a run switches all modules to `detailed`.
 - Fields: id, name, notes, started_at, ended_at, profile, keep (bool; kept forever).
+- API: `GET /api/runs`, `POST /api/runs` `{name, notes, profile}`, `POST /api/runs/stop`,
+  `PATCH /api/runs/{id}` `{name?, notes?, keep?}`, `GET /api/runs/compare?a&b`.
+- Compare: for every metric with data in either run, count, avg, p50, p95, p99 and max
+  from the raw points (an active run counts up to now). Where the raw points are past
+  retention, avg and max come from the 1-minute rollups and the percentiles are left
+  out. The Runs page sorts by the change of p95 from the older run to the newer one.
 
 ### 4.2 Marks
 
@@ -186,9 +192,11 @@ How it works:
 - Hourly: the whole minutes older than 5 min are rolled up, 15 min per transaction.
 - Nightly at 03:00 (`server.timezone`), and once at start: rollup, delete (5,000 rows per
   transaction, so the collectors can write between them), `PRAGMA optimize`,
-  `PRAGMA incremental_vacuum`. Nothing is deleted when the rollup failed. A database
-  made before M9 is converted once with `VACUUM` (blocks writes while it runs). The log
-  line `cleanup done` gives the counts.
+  `PRAGMA incremental_vacuum`. Nothing is deleted when the rollup failed. The log line
+  `cleanup done` gives the counts and the free space inside the file (`free_mb`).
+- A database made before M9 has no auto_vacuum: it reuses its free pages for new rows,
+  so it stops growing but does not shrink. fbmon never runs `VACUUM` by itself: on a
+  1.2 GB database it blocked every write for about two minutes (k3s-1).
 - The Timeline reads the rollups before the raw cutoff (the last delete's
   `now - raw_retention_days`) and raw points after it. Reports and rules read raw points
   only, so a report on an older range has only what was kept.

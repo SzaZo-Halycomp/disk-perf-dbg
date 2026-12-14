@@ -203,31 +203,22 @@ func TestAutoVacuum(t *testing.T) {
 	if got := autoVacuum(t, s.db); got != autoVacuumIncremental {
 		t.Errorf("new database: auto_vacuum %d, want incremental", got)
 	}
-	if vac, err := s.Maintain(ctx); err != nil || vac {
-		t.Errorf("maintain of a new database: vacuumed %v, %v", vac, err)
+	writePoints(t, s, "cpu", map[int64]float64{1: 1, 2: 2})
+	if _, err := s.Maintain(ctx); err != nil {
+		t.Errorf("maintain of a new database: %v", err)
 	}
 
-	// A database made before M9 has auto_vacuum off: Maintain converts it once.
+	// A database made before M9 has auto_vacuum off and keeps it: Maintain
+	// does not VACUUM (it would block writes for minutes on a large file).
 	path := filepath.Join(t.TempDir(), "old.db")
 	old, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.Exec("CREATE TABLE metric (id INTEGER PRIMARY KEY, module TEXT NOT NULL, name TEXT NOT NULL, labels TEXT NOT NULL DEFAULT '{}', unit TEXT, UNIQUE(module, name, labels))"); err != nil {
+	if _, err := old.Exec("CREATE TABLE x (a INTEGER)"); err != nil {
 		t.Fatal(err)
 	}
 	old.Close()
-	// The rest of the core schema is missing; Migrate would fail on the
-	// metric table, so record it as applied.
-	o, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := o.Exec(`CREATE TABLE schema_migration (scope TEXT NOT NULL, idx INTEGER NOT NULL, applied_at INTEGER NOT NULL,
-		PRIMARY KEY(scope, idx)) WITHOUT ROWID; INSERT INTO schema_migration VALUES ('core', 0, 0)`); err != nil {
-		t.Fatal(err)
-	}
-	o.Close()
 	s2, err := Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
@@ -236,13 +227,10 @@ func TestAutoVacuum(t *testing.T) {
 	if got := autoVacuum(t, s2.db); got != 0 {
 		t.Fatalf("old database: auto_vacuum %d, want 0", got)
 	}
-	if vac, err := s2.Maintain(ctx); err != nil || !vac {
-		t.Fatalf("maintain of an old database: vacuumed %v, %v", vac, err)
+	if _, err := s2.Maintain(ctx); err != nil {
+		t.Fatal(err)
 	}
-	if got := autoVacuum(t, s2.db); got != autoVacuumIncremental {
-		t.Errorf("after maintain: auto_vacuum %d, want incremental", got)
-	}
-	if vac, err := s2.Maintain(ctx); err != nil || vac {
-		t.Errorf("second maintain: vacuumed %v, %v", vac, err)
+	if got := autoVacuum(t, s2.db); got != 0 {
+		t.Errorf("after maintain: auto_vacuum %d, want 0 (no VACUUM)", got)
 	}
 }
