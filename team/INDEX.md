@@ -11,5 +11,5 @@
 | Path | What's in it | Who edits it |
 | --- | --- | --- |
 | `members/<handle>.md` | Profile | That person |
-| `status/<handle>.md` | Current work, branch, next steps | That person (via `/handoff`) |
+| `status/<handle>.md` | Current work, branch, next steps | That person (via `/workflow-handoff`) |
 | `sessions/YYYY-MM/` | One note per session | Anyone, add new notes only |
