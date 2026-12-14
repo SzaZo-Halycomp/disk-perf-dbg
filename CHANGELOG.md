@@ -4,6 +4,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-14
+
+First tagged release (ADR 008): milestones M0–M8 and M10 (network watch). M9
+(hardening, 24 h soak) is still to come before 1.0.0.
+
 ### Added
 
 - Versions and releases (ADR 008): SemVer tags `vX.Y.Z` on `main`; the build shows
