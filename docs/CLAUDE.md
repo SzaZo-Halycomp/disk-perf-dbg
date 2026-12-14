@@ -108,6 +108,9 @@ Rule unit tests use fixture data.
 `truenas-jobs`.
 ✔ On TrueNAS: pool txg times visible; SMART of all disks listed; Firebird
 container cgroup pressure charted.
+Accepted 2026-12-14 on TrueNAS SCALE 25.10.8 without Firebird (SPEC §11.6): txg times
+per pool, SMART of all 5 disks, cgroup of all app containers, scrub + hang mark → R9
+top. Firebird container cgroup pressure is still to see on a NAS with Firebird.
 
 **M9 – Hardening**
 Retention & rollups, run compare, `keep` flag, settings page, error budgets,

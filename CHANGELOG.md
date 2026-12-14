@@ -149,12 +149,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- R9 "Background job overlap" ranks first (90 %) when a scrub or other heavy job ran on
+  the pool whose slow transaction group fired R8, and R8 names the job. Found on
+  TrueNAS: a scrub made R8 the top verdict although the scrub was the cause.
+- M8 accepted on TrueNAS SCALE 25.10.8 (without Firebird); SPEC §11.6 has the install
+  notes (image over SSH, Custom App from the shell, API key in an env file).
 - Event tables show numbers without float noise (7486 instead of 7485.8069…).
 - Rules and report sections live in `internal/report` instead of the modules; the
   module interface no longer has `Rules()` and `ReportSection()` (ADR 003).
 
 ### Fixed
 
+- ZFS pool devices named by partition UUID (every pool TrueNAS creates) are now linked to
+  their disk in Events → ZFS devices; before, the disk column stayed empty.
 - Timeline showed no charts when more than 50 were ticked (for example "all" in Firebird):
   it now asks the API in chunks of 50. Opening a section after a reload no longer throws.
 - truenas-jobs no longer keeps a job RUNNING for ever when it drops out of the

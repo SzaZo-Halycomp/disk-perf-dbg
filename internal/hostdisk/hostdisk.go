@@ -241,6 +241,24 @@ func WholeDisk(path string) string {
 
 var wholeOf = regexp.MustCompile(`^(sd[a-z]+|nvme\d+n\d+)(?:p?\d+)?$`)
 
+// DiskOf is the whole disk of a vdev path. A /dev/disk/by-* link (TrueNAS names
+// pool members /dev/disk/by-partuuid/<uuid>, without a devid) is followed in
+// devDir, the host's /dev: by-partuuid/<uuid> → ../../sdb2 → sdb.
+func DiskOf(devDir, path string) string {
+	if d := WholeDisk(path); d != "" {
+		return d
+	}
+	rel, ok := strings.CutPrefix(path, "/dev/")
+	if !ok || !strings.HasPrefix(rel, "disk/") {
+		return ""
+	}
+	target, err := os.Readlink(filepath.Join(devDir, rel))
+	if err != nil {
+		return ""
+	}
+	return WholeDisk(target)
+}
+
 func contains(l []string, s string) bool {
 	for _, v := range l {
 		if v == s {

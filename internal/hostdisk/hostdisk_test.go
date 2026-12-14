@@ -61,7 +61,7 @@ func TestScanAndNames(t *testing.T) {
 		"wwn-0x5000c500af843e96", "ata-ST8000VX0022-2EJ112_ZA19YPD0")
 	h.disk(t, "nvme0n1", "Samsung SSD 980", "1953525168", "0", "nvme-eui.002538b111b2c3d4", "nvme-Samsung_SSD_980_1TB_S64ANS0T123456")
 	h.disk(t, "sdh", "Virtual disk", "2097152", "1") // no udev links
-	h.disk(t, "zd0", "", "100", "0")                   // a zvol: not a disk
+	h.disk(t, "zd0", "", "100", "0")                 // a zvol: not a disk
 	disks := Scan(h.sys, h.dev)
 	if len(disks) != 5 {
 		t.Fatalf("%d disks: %+v", len(disks), disks)
@@ -108,7 +108,7 @@ func TestWatchingFollowsDisksAcrossNames(t *testing.T) {
 	h.unplug(t, "sdc")
 	h.unplug(t, "sdd")
 	h.disk(t, "sdc", "ST8000VX0022", "15628053168", "1", "ata-ST8000VX0022-2EJ112_ZA19YASV") // was sdd
-	h.disk(t, "sdd", "NEW DISK", "100", "1", "ata-NEW_DISK_X1")                                // a new disk
+	h.disk(t, "sdd", "NEW DISK", "100", "1", "ata-NEW_DISK_X1")                              // a new disk
 	got, _ = Watching(w, h.sys, h.dev)
 	if len(got) != 1 || got["sdc"].Name != "db disk" || got["sdc"].ID != "ata-ST8000VX0022-2EJ112_ZA19YASV" {
 		t.Fatalf("after the move: %+v", got)
@@ -152,6 +152,25 @@ func TestUSBNamesAreNotUnique(t *testing.T) {
 	for p, want := range map[string]string{"/dev/sdc1": "sdc", "/dev/sdab": "sdab", "/dev/nvme0n1p2": "nvme0n1", "/dev/zd0": "", "": ""} {
 		if WholeDisk(p) != want {
 			t.Errorf("WholeDisk(%q) = %q", p, WholeDisk(p))
+		}
+	}
+	// TrueNAS: pool members are by-partuuid links and have no devid.
+	links := filepath.Join(h.dev, "disk", "by-partuuid")
+	if err := os.MkdirAll(links, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../sdg2", filepath.Join(links, "7f2b967d-6c87-47c7-804f-8687d8995ce1")); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{
+		"/dev/sdc1": "sdc",
+		"/dev/disk/by-partuuid/7f2b967d-6c87-47c7-804f-8687d8995ce1": "sdg",
+		"/dev/disk/by-partuuid/missing":                              "",
+		"/etc/passwd":                                                "",
+		"":                                                           "",
+	} {
+		if got := DiskOf(h.dev, p); got != want {
+			t.Errorf("DiskOf(%q) = %q, want %q", p, got, want)
 		}
 	}
 }

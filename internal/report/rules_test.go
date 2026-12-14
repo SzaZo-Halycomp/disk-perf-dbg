@@ -381,6 +381,44 @@ func TestR9ScrubDuringStall(t *testing.T) {
 	}
 }
 
+// A scrub stalls ZFS on its pool: R8 fires, names the scrub, and R9 (the cause
+// behind the stall) ranks first. Seen on TrueNAS during the M8 acceptance.
+func TestR9ScrubBehindZFSStall(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	f.series("fb-probe", "fbprobe.commit_ms", "ms", nil, 305, 10, 4200, 8100)
+	f.exec(`INSERT INTO zfs_txg(ts, pool, txg, ndirty, stime_ms) VALUES (?, 'tank', 101, 4000000, 6600)`, f.at(318))
+	f.exec(`INSERT INTO truenas_job(ts_start, ts_end, job_id, method, description, state, heavy) VALUES
+		(?, NULL, 'pool:tank:scrub:1', 'pool.scan.scrub', 'scrub of pool tank', 'SCANNING', 1),
+		(?, NULL, 'pool:other:scrub:1', 'pool.scan.scrub', 'scrub of pool other', 'SCANNING', 1)`, f.at(-120), f.at(-120))
+	res := f.eval(600)
+	r8, r9 := verdict(res, "R8"), verdict(res, "R9")
+	if !r8.Fired() || r8.Confidence != 0.85 || !strings.Contains(r8.Summary, "during scrub of pool tank (R9)") ||
+		strings.Contains(r8.Summary, "pool other") {
+		t.Errorf("R8 %+v", r8)
+	}
+	if !r9.Fired() || r9.Confidence != 0.9 || topID(res) != "R9" {
+		t.Fatalf("R9 %+v top %s", r9, topID(res))
+	}
+	if last := r9.Evidence[len(r9.Evidence)-1]; !strings.Contains(last.Text, "pool tank took 6.6 s") {
+		t.Errorf("R9 evidence %q", last.Text)
+	}
+}
+
+// A scrub of another pool does not explain the stall: R8 stays on top.
+func TestR8StallScrubOnOtherPool(t *testing.T) {
+	f := newFx(t)
+	f.baseline()
+	f.series("fb-probe", "fbprobe.commit_ms", "ms", nil, 305, 10, 4200, 8100)
+	f.exec(`INSERT INTO zfs_txg(ts, pool, txg, ndirty, stime_ms) VALUES (?, 'tank', 101, 4000000, 6600)`, f.at(318))
+	f.exec(`INSERT INTO truenas_job(ts_start, ts_end, job_id, method, description, state, heavy) VALUES
+		(?, NULL, 'pool:other:scrub:1', 'pool.scan.scrub', 'scrub of pool other', 'SCANNING', 1)`, f.at(-120))
+	res := f.eval(600)
+	if r8 := verdict(res, "R8"); topID(res) != "R8" || strings.Contains(r8.Summary, "during") {
+		t.Errorf("top %s, R8 %+v", topID(res), r8)
+	}
+}
+
 func TestR11SMRAndLoadCycles(t *testing.T) {
 	f := newFx(t)
 	f.baseline()

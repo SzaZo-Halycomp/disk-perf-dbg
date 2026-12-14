@@ -230,6 +230,9 @@ Pool health (ADR 004): with the `zpool` binary (in the image) and `/dev/zfs`,
 pool, a `zfs_vdev` row (state, read/write/checksum errors, slow I/Os) whenever a
 device changes, and the last scrub/resilver and the pool's status line in
 `config_change` (`zfs pool <pool> scan|status`). Without them it is skipped.
+A device's disk comes from its devid, else its path; a `/dev/disk/by-*` path (TrueNAS
+names pool members `/dev/disk/by-partuuid/<uuid>` and gives no devid) is followed in
+the host's `/dev` to the partition and its disk.
 Pool latency from `zpool iostat` is not built.
 
 **smart** — hourly `smartctl -j -A -i` per disk: model, SMR flag (from model family /
@@ -728,10 +731,13 @@ Generated into `/data/reports/<timestamp>-<name>/` and downloadable as a ZIP:
   - R8: a txg whose sync overlapped the window took > 5 s and a symptom (server
     response stall, slow fb-probe or application commit) fell within its sync ± 1 min,
     or the window is an incident: 85 %; > 5 s otherwise 60 %; 2–5 s 45 %. Without any
-    symptom it does not fire ("nobody waited").
+    symptom it does not fire ("nobody waited"). A heavy job on that pool (a scan of it,
+    or a job not tied to one pool) is named: "It happened during scrub of pool X (R9)".
   - R9: a heavy TrueNAS job (`heavy` in `truenas_job`) overlapped the window and
     requests waited (a symptom or an incident): 60 % for a scrub or resilver, 50 %
-    otherwise, +15 % with I/O evidence (PSI io full, disk w_await).
+    otherwise, +15 % with I/O evidence (PSI io full, disk w_await). A txg > 5 s on a pool
+    the job loads makes it 90 %: the job is the cause behind R8's stall, so R9 ranks
+    first.
   - R10 compares the clients on the main and event ports of tcp-stats.
   - R11: forced writes off (70 %); an SMR disk (newest SMART reading) that was
     written in the range (65 %) or only present (45 %); more than 20 load cycles an
@@ -1116,6 +1122,16 @@ docker load < /mnt/<pool>/fbmon/fbmon.tar.gz
 
 (Alternative: push to a private registry or GHCR and reference it in `image:`.)
 
+As built on TrueNAS SCALE 25.10.8 (2026-12-14, M8 acceptance, no Firebird app on that
+NAS): with SSH as root, `docker save fbmon:latest | gzip | ssh root@nas docker load`
+loads the image in seconds; a dataset `<pool>/fbmon` (`config`, `data`, `probe`)
+holds the rest. The Custom App can be installed from the shell with
+`midclt call -j app.create` (`custom_app: true`, `custom_compose_config_string`), the
+same as Install via YAML. Keep `TRUENAS_API_KEY` out of the app YAML: create a key for
+fbmon (`midclt call api_key.create`) and pass it with `env_file:` from a root-only file
+in `config/`. After loading a new image, `midclt call -j app.redeploy fbmon`. fbmon used
+21 MB and 0.02 % CPU with host, disks, cgroup, zfs, smart, fsync-probe and truenas-jobs.
+
 For a Raspberry Pi (64-bit OS): `make image PLATFORM=linux/arm64` (ADR 007), tagged
 `fbmon:arm64`, then `docker save` / `docker load` as above and
 `docker tag fbmon:arm64 fbmon:latest` on the Pi. Go cross-compiles on the build machine;
@@ -1208,11 +1224,14 @@ modules:
   bridge; ensure no double counting).
 - `/host/proc/spl/kstat/zfs/*/txgs` availability and format on current TrueNAS.
   Checked on OpenZFS 2.3 (Debian 13): columns found by name; `birth` is
-  `CLOCK_MONOTONIC_RAW` ns. Still to see on TrueNAS.
+  `CLOCK_MONOTONIC_RAW` ns. Checked on TrueNAS SCALE 25.10.8 (2026-12-14): same
+  format, read per pool (boot-pool and the data pool).
 - smartctl access from the container without `privileged`: works with SYS_RAWIO, the
   host's `/dev` read-only and a `b *:* r` device rule (`-d sat`; smartctl cannot guess
-  the type outside `/dev`), checked on Debian 13; to see on TrueNAS.
-- TrueNAS API: websocket JSON-RPC method names on the installed version.
+  the type outside `/dev`), checked on Debian 13 and on TrueNAS SCALE 25.10.8, also for
+  a disk behind a USB bridge.
+- TrueNAS API: websocket JSON-RPC method names on the installed version. Checked on
+  25.10.8: `/api/current` with `auth.login_with_api_key`, jobs and pool scans read.
 - Network watch (ADR 007): traceroute from the container with only CAP_NET_RAW
   (raw ICMP socket for TTL-exceeded replies); home routers that rate-limit or drop
   TTL-exceeded or echo replies (the `isp` hop may stay unknown); arm64 image on a
