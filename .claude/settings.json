@@ -1,5 +1,13 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "statusLine": {
+    "type": "command",
+    "command": "\"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || echo .)}\"/setup/statusline.sh"
+  },
+  "autoCompactWindow": 200000,
+  "env": {
+    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "70"
+  },
   "permissions": {
     "allow": [
       "Bash(git status*)",
@@ -24,13 +32,38 @@
       "Bash(shellcheck *)",
       "Bash(gitleaks *)",
       "Bash(./setup/who.sh*)",
-      "Bash(./setup/usage.sh*)"
+      "Bash(./setup/claim.sh*)",
+      "Bash(./setup/usage.sh*)",
+      "Bash(./setup/context.sh)",
+      "Bash(./setup/lessons.sh*)",
+      "Bash(./setup/sessions.sh)",
+      "Bash(./setup/rollup.sh*)",
+      "Bash(git rev-list --count *)",
+      "Bash(./setup/unsaved.sh)",
+      "Bash(./setup/workflow-update.sh --check)",
+      "Bash(./setup/check.sh*)",
+      "Bash(./setup/release.sh --check)",
+      "Bash(./setup/release.sh --preview)",
+      "Bash(./setup/cleanup.sh --list)",
+      "Bash(git merge --no-edit origin/*)",
+      "Bash(gh pr view*)",
+      "Bash(gh pr create*)"
     ],
     "deny": [
       "Bash(git push --force*)",
       "Bash(git push -f*)",
       "Bash(git push origin main*)",
       "Bash(git push origin HEAD:main*)",
+      "Bash(git push origin dev*)",
+      "Bash(git push origin HEAD:dev*)",
+      "Bash(git branch -D*)",
+      "Bash(git rebase*)",
+      "Bash(git restore*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(rm -rf*)",
       "Bash(git commit --no-verify*)",
       "Bash(git commit -n *)",
       "Bash(git reset --hard*)",
@@ -55,6 +88,18 @@
     ]
   },
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/guard.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [
@@ -65,7 +110,27 @@
           },
           {
             "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/workflow-update.sh --hook",
+            "timeout": 20
+          },
+          {
+            "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/setup/usage.sh --hook",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/context.sh --hook",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/sessions.sh --hook",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/rollup.sh --hook",
             "timeout": 5
           }
         ]
@@ -78,6 +143,16 @@
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/setup/usage.sh --hook",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/workflow-update.sh --session",
+            "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/sessions.sh --hook",
+            "timeout": 10
           }
         ]
       }
@@ -100,6 +175,16 @@
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/setup/usage.sh --hook",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/unsaved.sh --hook",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/setup/sessions.sh --hook",
+            "timeout": 10
           }
         ]
       }

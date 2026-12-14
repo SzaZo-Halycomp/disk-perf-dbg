@@ -4,7 +4,7 @@ argument-hint: "[--since YYYY-MM-DD]"
 allowed-tools: Bash(./setup/usage.sh*)
 ---
 
-# /hours
+# /workflow-hours
 
 Report output (all time):
 

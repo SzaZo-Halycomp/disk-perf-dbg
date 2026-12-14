@@ -3,7 +3,7 @@ description: Show who works on what. Reads every WIP branch's status file and fl
 allowed-tools: Bash(./setup/who.sh*)
 ---
 
-# /who
+# /workflow-who
 
 Report output:
 
