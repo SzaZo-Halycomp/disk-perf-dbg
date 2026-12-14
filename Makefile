@@ -3,11 +3,16 @@
 
 GO_IMAGE   ?= golang:1.27-alpine
 GO_CACHE   ?= $(HOME)/.cache/fbmon-go
-VERSION    ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
+# VERSION: vX.Y.Z on a release tag, vX.Y.Z-N-gHASH after it (ADR 008); set it for a
+# copy without .git (make image VERSION=v0.1.0).
+VERSION    ?= $(shell git describe --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)
 # PLATFORM: build for another platform (make image PLATFORM=linux/arm64 for a
 # Raspberry Pi, ADR 007); its image is tagged fbmon:<arch>, latest stays native.
 PLATFORM   ?=
-IMAGE      ?= fbmon:$(if $(PLATFORM),$(lastword $(subst /, ,$(PLATFORM))),latest)
+ARCH        = $(lastword $(subst /, ,$(PLATFORM)))
+IMAGE      ?= fbmon:$(if $(PLATFORM),$(ARCH),latest)
+# the same image also tagged with its version, to go back to it later (ADR 008)
+IMAGE_VER  ?= fbmon:$(VERSION)$(if $(PLATFORM),-$(ARCH))
 DEV_COMPOSE = docker compose -f deploy/docker-compose.dev.yml
 # loadgen joins once tools/loadgen exists (later milestone).
 DEV_SERVICES ?= firebird fbmon
@@ -30,7 +35,7 @@ FB_TEST_HOST ?= 127.0.0.1
 FB_TEST_ENV = FBMON_TEST_FB_HOST=$(FB_TEST_HOST) FB_PASSWORD=$(FB_TEST_PASSWORD) FBMON_TEST_DOCKER_CONTAINER=fb-dev
 endif
 
-.PHONY: build test lint fmt tidy run image test-fb fb-tests test-net test-up test-down dev-up dev-down compose-check scenario netlab-up netlab-down
+.PHONY: build test lint fmt tidy run image test-fb fb-tests test-net test-up test-down dev-up dev-down compose-check scenario netlab-up netlab-down release-notes
 
 $(GO_CACHE):
 	@mkdir -p $@
@@ -124,7 +129,12 @@ ifneq ($(PLATFORM),)
 	  echo "This host cannot run $(PLATFORM) containers: install qemu-user-static (binfmt) first," >&2; \
 	  echo "e.g. sudo apt install qemu-user-static, or build on the target machine." >&2; exit 1; }
 endif
-	docker build $(if $(PLATFORM),--platform $(PLATFORM)) --build-arg VERSION=$(VERSION) -t $(IMAGE) -f deploy/Dockerfile .
+	docker build $(if $(PLATFORM),--platform $(PLATFORM)) --build-arg VERSION=$(VERSION) -t $(IMAGE) -t $(IMAGE_VER) -f deploy/Dockerfile .
+
+# release-notes V=X.Y.Z prints that version's CHANGELOG section (ADR 008)
+release-notes:
+	@test -n "$(V)" || { echo "usage: make release-notes V=X.Y.Z" >&2; exit 1; }
+	@awk -v v="$(V)" '/^## \[/ { on = index($$0, "## [" v "]") == 1; next } on' CHANGELOG.md | sed '/./,$$!d'
 
 dev-up:
 	$(DEV_COMPOSE) up -d --build $(DEV_SERVICES)

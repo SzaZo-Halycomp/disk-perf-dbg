@@ -1148,6 +1148,10 @@ with `ps -C fbmon -o rss`. Imager may set up Wi-Fi: turn it off for a wired watc
 (`nmcli radio wifi off` and `connection.autoconnect no` on the Wi-Fi connection), or
 the second default route hides a cable fault.
 
+`make image` also tags the image `fbmon:<version>` (ADR 008, e.g. `fbmon:v0.1.0`):
+save and load that tag too, and keep the previous one on the NAS to go back to it.
+A copy without `.git` (`git archive`) needs `make image VERSION=v0.1.0`.
+
 ### 11.7 Network watch — home or office network (ADR 007)
 
 On an always-on, wired Linux machine (PC, NAS or Raspberry Pi) in the network.
