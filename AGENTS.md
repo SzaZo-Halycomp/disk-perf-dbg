@@ -45,6 +45,7 @@ debug tool for the people who run Firebird apps (for example PTS on TrueNAS SCAL
 
 - Do not push to `main` and do not force-push. `main` changes only through a PR.
 - Push only `wip/<handle>/*` branches, and only when asked or during `/handoff`.
+- Releases (ADR 008): push a `vX.Y.Z` tag on a `main` merge commit only when asked; never move or delete a tag.
 - Stage only the files you meant to change. Commit messages: `<type>: <summary>`.
 - Stop and ask when you would need to delete, overwrite or rewrite history.
 

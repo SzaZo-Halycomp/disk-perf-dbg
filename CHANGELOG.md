@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Versions and releases (ADR 008): SemVer tags `vX.Y.Z` on `main`; the build shows
+  `v0.1.0` or `v0.1.0-3-gabc1234`, `make image` also tags `fbmon:<version>` so a NAS can
+  go back, and `make release-notes V=X.Y.Z` prints a version's CHANGELOG section.
 - Network watch, step 1 (ADR 007): a **Network** page to choose ping targets and place each
   on the path out (`lan`, `router`, `isp`, `internet`, and "behind" another device), with
   their current answer and RTT. It suggests the router (default route), the provider's first

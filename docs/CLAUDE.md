@@ -143,7 +143,8 @@ make scenario S=slowdisk|netdelay|lockwait|longtx|noindex   # fault + report, ch
 make netlab-up     # network lab: router, isp, internet, lanbox containers + fbmon on 127.0.0.1:18090
 make scenario S=routerdown|ispdown|dnsdown|lanbox             # network watch faults → R14 (needs make netlab-up)
 make image PLATFORM=linux/arm64                               # Raspberry Pi image fbmon:arm64 (needs qemu-user-static on x86)
-make image         # build production image
+make image         # build production image: fbmon:latest and fbmon:<version> (ADR 008)
+make release-notes V=0.1.0                                    # that version's CHANGELOG section, for gh release (ADR 008)
 ```
 
 ## Done criteria for every change
