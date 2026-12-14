@@ -303,3 +303,49 @@ func TestCollectHealth(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TrueNAS names pool members /dev/disk/by-partuuid/<uuid> and zpool gives no
+// devid for them: the disk comes from following the link in the host's /dev.
+func TestCollectHealthPartuuid(t *testing.T) {
+	proc := t.TempDir()
+	modtest.CopyDir(t, fixtures, proc)
+	sys, dev := t.TempDir(), t.TempDir()
+	modtest.WriteFile(t, sys, "block/sdb/size", "100\n")
+	for dir, links := range map[string]map[string]string{
+		"disk/by-id":       {"ata-WDC_WD5000AAKX-60U6AA0_WD-WCC2EKC52760": "../../sdb"},
+		"disk/by-partuuid": {"7f2b967d-6c87-47c7-804f-8687d8995ce1": "../../sdb2"},
+	} {
+		if err := os.MkdirAll(filepath.Join(dev, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for name, target := range links {
+			if err := os.Symlink(target, filepath.Join(dev, dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cfg := modtest.Config(t, "host: { proc: "+proc+", sys: "+sys+" }\ndisks:\n  dev_dir: "+dev+
+		"\n  watch:\n    - { id: ata-WDC_WD5000AAKX-60U6AA0_WD-WCC2EKC52760, name: data 1 }\n")
+	m := New(cfg)
+	m.rawNow = func() (uint64, error) { return 1e12, nil }
+	m.zpool = "zpool"
+	m.zpoolRun = func(context.Context) ([]byte, error) {
+		return []byte(`{"pools":{"MohaiPool":{"name":"MohaiPool","state":"ONLINE","vdevs":{"MohaiPool":{"name":"MohaiPool",
+			"state":"ONLINE","vdevs":{"mirror-0":{"name":"mirror-0","vdev_type":"mirror","state":"ONLINE","vdevs":{
+			"/dev/disk/by-partuuid/7f2b967d-6c87-47c7-804f-8687d8995ce1":{"name":"/dev/disk/by-partuuid/7f2b967d-6c87-47c7-804f-8687d8995ce1",
+			"vdev_type":"disk","state":"ONLINE","path":"/dev/disk/by-partuuid/7f2b967d-6c87-47c7-804f-8687d8995ce1",
+			"read_errors":0,"write_errors":0,"checksum_errors":0}}}}}}}}}`), nil
+	}
+	ctx := context.Background()
+	env := modtest.Env(t, m, cfg, modtest.NewClock(time.Unix(1_800_000_000, 0)))
+	if err := m.Start(ctx, env); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Collect(ctx, "light"); err != nil {
+		t.Fatal(err)
+	}
+	var disk string
+	if err := env.Store.DB().QueryRow(`SELECT COALESCE(disk, '-') FROM zfs_vdev WHERE vdev LIKE '%7f2b967d%'`).Scan(&disk); err != nil || disk != "data 1" {
+		t.Errorf("partuuid vdev disk %q %v, want data 1", disk, err)
+	}
+}

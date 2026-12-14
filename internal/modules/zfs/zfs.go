@@ -282,7 +282,8 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 			}
 		} else {
 			m.healthErr = ""
-			watching, _ := hostdisk.Watching(m.watch, m.sys, hostdisk.DevDir(m.devDir))
+			devDir := hostdisk.DevDir(m.devDir)
+			watching, _ := hostdisk.Watching(m.watch, m.sys, devDir)
 			for _, p := range pools {
 				lbl := map[string]string{"pool": p.Name}
 				var errs, slow uint64
@@ -295,7 +296,7 @@ func (m *Module) Collect(ctx context.Context, _ core.Profile) error {
 					disk := ""
 					if w, ok := hostdisk.ByID(watching, v.Devid); ok {
 						disk = w.Name
-					} else if w, ok := watching[hostdisk.WholeDisk(v.Path)]; ok {
+					} else if w, ok := watching[hostdisk.DiskOf(devDir, v.Path)]; ok {
 						disk = w.Name // devid is from the import, or not unique (usb-): the path is now
 					}
 					if old, seen := m.vdevSeen[key]; !seen || old != v || m.vdevDisk[key] != disk {

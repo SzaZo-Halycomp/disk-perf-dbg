@@ -907,8 +907,12 @@ func ruleZFS(e *Env) (v Verdict) {
 	default:
 		conf = 0.45
 	}
-	v.fire(conf, fmt.Sprintf("ZFS took %s to write a transaction group to pool %s: every sync write waited for it.",
-		fmtVal(ms, "ms"), txt(worst["pool"])))
+	sum := fmt.Sprintf("ZFS took %s to write a transaction group to pool %s: every sync write waited for it.",
+		fmtVal(ms, "ms"), txt(worst["pool"]))
+	if jobs := e.poolJobs(txt(worst["pool"])); len(jobs) > 0 {
+		sum += " It happened during " + strings.Join(jobs, ", ") + " (R9)."
+	}
+	v.fire(conf, sum)
 	v.Hint = "Find what loads the pool (scrub, snapshots, other apps' writes, an SMR or failing disk); " +
 		"check the pool's disks' latency and sync settings of the database dataset."
 	return v
@@ -957,9 +961,40 @@ func ruleJobs(e *Env) Verdict {
 	if psi || aw {
 		conf += 0.15
 	}
+	// ZFS stalled (R8) on a pool the job loads: the job is the cause behind the stall
+	for _, t := range e.rows("zfs_txg", `SELECT ts, pool, stime_ms FROM zfs_txg WHERE ts >= ? AND ts - stime_ms <= ?
+		AND stime_ms > ? ORDER BY stime_ms DESC LIMIT 20`, e.From, e.To, txgSlowMs) {
+		pool := txt(t["pool"])
+		if len(e.poolJobs(pool)) == 0 {
+			continue
+		}
+		ms := f64(t["stime_ms"])
+		v.Evidence = append(v.Evidence, Evidence{Module: "zfs", Metric: "zfs_txg", Value: ms, Unit: "ms", Threshold: txgSlowMs,
+			TS: i64(t["ts"]), Hit: true, Text: fmt.Sprintf("pool %s took %s to sync a txg meanwhile (R8)", pool, fmtVal(ms, "ms"))})
+		conf = 0.9
+		break
+	}
 	v.fire(conf, "Background work on the NAS ran during the hang: "+strings.Join(names, ", ")+".")
 	v.Hint = "Move scrubs, snapshots, replication and app updates out of working hours (TrueNAS → Data Protection)."
 	return v
+}
+
+// poolJobs names the heavy TrueNAS jobs in the window that load pool: a scan
+// ("scrub of pool tank") of that pool, or a job not tied to one pool.
+func (e *Env) poolJobs(pool string) []string {
+	var names []string
+	for _, r := range e.rows("truenas_job", `SELECT method, description FROM truenas_job
+		WHERE heavy = 1 AND ts_start <= ? AND (ts_end IS NULL OR ts_end >= ?) ORDER BY ts_start LIMIT 20`, e.To, e.From) {
+		name := txt(r["description"])
+		if name == "" {
+			name = txt(r["method"])
+		}
+		if strings.HasPrefix(txt(r["method"]), "pool.scan.") && !strings.HasSuffix(name, " of pool "+pool) {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 func ruleEvents(e *Env) Verdict {
