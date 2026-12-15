@@ -104,12 +104,25 @@ For a Raspberry Pi (64-bit OS), build with `make image PLATFORM=linux/arm64`, or
 
 ```bash
 git fetch --tags && git checkout v1.x.y && make image
-docker save fbmon:latest fbmon:v1.x.y | gzip | ssh root@<nas> docker load
-ssh root@<nas> midclt call -j app.redeploy fbmon
+docker save fbmon:v1.x.y | gzip | ssh root@<nas> docker load
 ```
 
-Keep the previous `fbmon:vX.Y.Z` tag on the NAS. To go back, tag it `fbmon:latest` and
-redeploy. The database migrates itself forward. The footer shows the running version.
+Then point the app at the new tag. In the app YAML, set `image: fbmon:v1.x.y` (Apps → fbmon →
+Edit), or from the shell, with the YAML kept in `/mnt/<pool>/fbmon/fbmon-app.yml`:
+
+```bash
+ssh root@<nas>
+sed -i 's|image: fbmon:.*|image: fbmon:v1.x.y|' /mnt/<pool>/fbmon/fbmon-app.yml
+midclt call -j app.update fbmon "$(python3 -c 'import json; print(json.dumps(
+  {"custom_compose_config_string": open("/mnt/<pool>/fbmon/fbmon-app.yml").read()}))')"
+```
+
+`app.redeploy` alone does not change the version when the app names a version tag. It only
+works if the app uses `fbmon:latest` and you loaded a new `fbmon:latest`.
+
+Keep the previous `fbmon:vX.Y.Z` image on the NAS. To go back, set `image:` to it again and
+update the app the same way. The database migrates itself forward. The footer and
+`/api/health` show the running version.
 
 ## Using it during a hang
 
@@ -132,8 +145,8 @@ redeploy. The database migrates itself forward. The footer shows the running ver
   the Settings page. It pauses collection and the UI until it ends: about 40 s for 1.2 GB.
 - The target for the light profile is < 50 MB RAM and < 2 % of one CPU core. On the NAS,
   fbmon used 21 MB and 0.02 % CPU with the host, disks, cgroup, zfs, smart, fsync-probe and
-  truenas-jobs modules. In a 24 h soak on the NAS, RSS went from TODO(soak) MB to
-  TODO(soak) MB and open files stayed at TODO(soak).
+  truenas-jobs modules. In a 24 h soak on the NAS, RSS went from 22.5 MB to
+  23.8 MB (peak 24.3 MB), and open files stayed at 12.
 
 ## Development
 

@@ -1161,10 +1161,12 @@ holds the rest. The Custom App can be installed from the shell with
 `midclt call -j app.create` (`custom_app: true`, `custom_compose_config_string`), the
 same as Install via YAML. Keep `TRUENAS_API_KEY` out of the app YAML: create a key for
 fbmon (`midclt call api_key.create`) and pass it with `env_file:` from a root-only file
-in `config/`. After loading a new image, `midclt call -j app.redeploy fbmon`. fbmon used
+in `config/`. After loading a new image, set the app's `image:` to its version tag and run
+`midclt call -j app.update fbmon` with the new `custom_compose_config_string`;
+`app.redeploy` alone keeps a pinned tag (README "Upgrade"). fbmon used
 21 MB and 0.02 % CPU with host, disks, cgroup, zfs, smart, fsync-probe and truenas-jobs.
-24 h soak (M9, TODO(soak) date): RSS TODO(soak) → TODO(soak) MB, fds TODO(soak),
-threads TODO(soak), CPU TODO(soak) %; no memory growth.
+24 h soak (M9, 2026-12-14 17:03 to 2026-12-15 17:03, image `fbmon:v0.1.0`): RSS 22.5 → 23.8 MB
+(peak 24.3 MB), fds 12, threads 12, CPU 0.02 %; no memory growth.
 
 For a Raspberry Pi (64-bit OS): `make image PLATFORM=linux/arm64` (ADR 007), tagged
 `fbmon:arm64`, then `docker save` / `docker load` as above and
