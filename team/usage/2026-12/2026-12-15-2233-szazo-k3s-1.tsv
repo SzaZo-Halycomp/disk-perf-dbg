@@ -1,0 +1,3 @@
+# date	start	handle	machine	branch	active_min	wall_min	prompts	tokens_in	tokens_cache	tokens_out	session
+2026-12-15	16:17	szazo	k3s-1	wip/szazo/m9-readme	1	19	1	2755	395826	2328	94a7056d.1797347860
+2026-12-15	16:36	szazo	k3s-1	wip/szazo/m9-readme	5	357	6	99493	1803810	16826	dd1644cf.1797348981
