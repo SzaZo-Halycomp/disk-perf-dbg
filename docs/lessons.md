@@ -15,3 +15,7 @@ in `docs/decisions/`; this file is for "X breaks when Y, do Z instead".
 ## core config
 
 - 2026-12-14 szazo: Tests that need live settings must build the config with core.ParseConfig(nil), not core.DefaultConfig(): DefaultConfig leaves Config.Live nil, and /api/settings panics with a nil pointer.
+
+## workflow-update
+
+- 2026-12-15 szazo: setup/workflow-update.sh (install.sh) stops with 'branch wip/<handle>/team-workflow-update already exists' when the branch from the previous upgrade is still there. Check it is merged (./setup/cleanup.sh --list), delete it locally and on origin, then run the upgrade again.
