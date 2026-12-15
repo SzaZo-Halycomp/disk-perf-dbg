@@ -33,20 +33,23 @@ Follow these steps in order. If a step fails, stop and tell me what happened. Do
      `git pull --ff-only`. If the pull is not a fast-forward, stop and explain.
    - `<base>`: `git switch <base>` and `git pull --ff-only`. Before you start a new topic from here,
      claim it first (`./setup/claim.sh <topic>`, ADR 017), so the team sees it at once.
-   - **Drift** (WIP branch only, ADR 024): run `git rev-list --count HEAD..origin/<base>`. Above
-     `git config team.driftWarn` (default 10), say how many commits behind it is and offer to merge
-     `<base>` in now (`git merge --no-edit origin/<base>`; shared-file conflicts per
-     `docs/onboarding/merge-conflicts.md` when it exists). Do not merge without my yes.
+   - **Drift** (WIP branch only, ADR 024): run `./setup/drift.sh`. Exit 1 means it is above the
+     threshold: show its output (the count and the commits that came in; `*` marks those that change
+     files this branch changes) and offer to merge `<base>` in now (`git merge --no-edit origin/<base>`;
+     shared-file conflicts per `docs/onboarding/merge-conflicts.md` when it exists). Do not merge
+     without my yes. Exit 0: mention a `*` line in the recap if there is one, else nothing.
    - **Parallel sessions:** run `./setup/sessions.sh`. If it prints a line, another Claude session
      works in this same folder: say so and suggest a git worktree per topic before going on.
 
 6. **Read the context**, in this order:
-   - `team/status/<handle>.md`
+   - My status file on this machine: the path `./setup/status-file.sh` prints
+     (`team/status/<handle>/<host>.md`, ADR 031). If it does not exist yet, read my newest file from
+     `./setup/status-file.sh --all`: the work may have started on another machine.
    - The session note it links as "Last session note". If none is linked, use the newest
      `team/sessions/*/*-<handle>-*.md`.
    - Any ADR or file that the note's "Next steps" mention.
-   - Skim the other people's `team/status/*.md` (skip files starting with `_`) to spot anyone
-     claiming the same topic.
+   - Skim the other people's status files, `team/status/<them>/*.md` and the old
+     `team/status/<them>.md` (skip files starting with `_`), to spot anyone claiming the same topic.
 
    - **Lessons** (ADR 026): run `./setup/lessons.sh "<topic> <first Next step>"`. Do not read
      `docs/lessons.md` whole. If it prints lines, keep them in mind and name the most relevant one

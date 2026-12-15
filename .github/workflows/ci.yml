@@ -27,6 +27,10 @@ jobs:
         # shellcheck is preinstalled on GitHub's Ubuntu runners.
         run: ./setup/check.sh --ci shellcheck index changes tests
 
+      - name: Project checks (setup/check.d)
+        # The project's own executable setup/check.d/*.sh, if any (ADR 030). They get TEAM_CHECK_CI=1.
+        run: ./setup/check.sh --ci project
+
   gitleaks:
     runs-on: ubuntu-latest
     steps:

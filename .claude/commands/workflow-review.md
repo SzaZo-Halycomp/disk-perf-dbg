@@ -12,7 +12,8 @@ Run the ADR reviewer on my current branch (ADR 025). It changes nothing.
    file is empty, say "nothing to review against `<base>`" and stop.
 3. Run the `adr-reviewer` subagent with: "Review branch `<branch>`. The diff is in
    `<git-dir>/team-review.diff`." Use the path from step 2.
-4. Show its report as it is. If it has findings, add one line: fix them, or record the decision in
-   an ADR (ADR 007), then run `/workflow-review` again.
+4. Show its report as it is. If `Findings` is above 0, add one line: fix them, or record the
+   decision in an ADR (ADR 007), then run `/workflow-review` again. If `Needs a decision` is above 0,
+   ask me to decide each item; both counts must be 0 for a merge without a person (ADR 025).
 
 Do not edit files here, even to fix a finding, unless I ask.

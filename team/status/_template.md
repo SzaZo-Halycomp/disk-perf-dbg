@@ -1,4 +1,4 @@
-# Status: <handle>
+# Status: <handle> on <machine>
 
 - **Updated:** <YYYY-MM-DD HH:MM> on <machine>
 - **Branch:** <wip/handle/topic, or none>

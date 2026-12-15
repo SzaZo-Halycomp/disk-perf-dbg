@@ -5,9 +5,11 @@
 # stderr goes to Claude. Every other case exits 0. It is a safety net, not a security boundary.
 #
 # Blocks:
-#   - team/status/<x>.md when <x> is not you (git config team.handle). Templates (_*.md) only in projects.
+#   - team/status/<x>/<host>.md and team/status/<x>.md when <x> is not you (git config team.handle;
+#     ADR 031). Templates (_*.md) only in projects.
 #   - an existing session note under team/sessions/YYYY-MM/ (notes are append-only; new files are fine)
-#   - a file managed by team-workflow, in a project (ADR 016)
+#   - a file managed by team-workflow, in a project (ADR 016): listed as managed=<path> in
+#     .team-workflow-version; without such lines, a "Managed by team-workflow" header comment
 #
 # Usage: ./setup/guard.sh < hook.json        (as the hook)
 #        ./setup/guard.sh --path <file>      (test one path by hand)
@@ -18,7 +20,7 @@ path=""
 if [ "${1:-}" = "--path" ]; then
   path=${2:-}
 elif [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-  sed -n '2,13p' "$0"; exit 0
+  sed -n '2,15p' "$0"; exit 0
 else
   input=$(cat) || exit 0
   if command -v jq >/dev/null 2>&1; then
@@ -49,9 +51,10 @@ dir=$(dirname "$path")
 while [ ! -d "$dir" ] && [ "$dir" != / ] && [ "$dir" != . ]; do dir=$(dirname "$dir"); done
 top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
 top=$(cd "$top" && pwd -P)
+rest=${path#"$dir"/}   # the part below the nearest existing folder (missing folders included)
 dir=$(cd "$dir" && pwd -P)
 rel=${dir#"$top"}; rel=${rel#/}
-rel=${rel:+$rel/}${path#"$(dirname "$path")"/}
+rel=${rel:+$rel/}$rest
 case "$rel" in /*) exit 0 ;; esac   # outside the repo
 
 me=$(git -C "$top" config team.handle 2>/dev/null || true)
@@ -68,13 +71,14 @@ case "$rel" in
     [ "$is_workflow" -eq 1 ] && exit 0
     block "$rel is a template managed by team-workflow (ADR 016)." \
       "Change it in team-workflow and upgrade with ./setup/workflow-update.sh." ;;
-  team/status/*.md)
-    who=$(basename "$rel" .md)
+  team/status/*/*.md|team/status/*.md)
+    # team/status/<who>/<host>.md (ADR 031) or the old team/status/<who>.md
+    who=${rel#team/status/}; who=${who%%/*}; who=${who%.md}
     [ -n "$me" ] || block "git config team.handle is empty, so it is unknown whose status file $rel is." \
       "Ask the user to run ./setup/bootstrap.sh first."
     [ "$who" = "$me" ] && exit 0
     block "$rel is $who's status file; you are $me. Everyone edits only their own (AGENTS.md rule 4, ADR 005)." \
-      "Write to team/status/$me.md, or ask $who to change theirs." ;;
+      "Write to your own file (./setup/status-file.sh prints its path), or ask $who to change theirs." ;;
   team/sessions/*/*)
     [ -e "$top/$rel" ] || exit 0
     block "$rel is an existing session note, and notes are append-only (AGENTS.md rule 4, ADR 006)." \
@@ -85,9 +89,15 @@ esac
 [ "$is_workflow" -eq 1 ] && exit 0
 vf="$top/.team-workflow-version"
 [ -f "$vf" ] || exit 0
+# The managed= list in .team-workflow-version decides. Only projects installed before that list
+# existed fall back to the marker, and only as a header comment line near the top: a file that merely
+# mentions the phrase (AGENTS.md does) stays editable.
 managed=0
-if grep -qxF "managed=$rel" "$vf" 2>/dev/null; then managed=1
-elif [ -f "$top/$rel" ] && grep -q 'Managed by team-workflow' "$top/$rel" 2>/dev/null; then managed=1
+if grep -q '^managed=' "$vf" 2>/dev/null; then
+  grep -qxF "managed=$rel" "$vf" && managed=1
+elif [ -f "$top/$rel" ] && head -n 30 "$top/$rel" 2>/dev/null |
+  grep -qE '^[[:space:]]*(#|//|<!--|/\*|\*|--|;)[[:space:]]*Managed by team-workflow'; then
+  managed=1
 fi
 [ "$managed" -eq 1 ] || exit 0
 block "$rel is managed by team-workflow; an upgrade would overwrite a change here (ADR 016)." \

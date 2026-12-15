@@ -42,7 +42,14 @@ An ADR that the branch itself edits is not a finding: changing it on purpose is 
 
 ## Output
 
-At most 15 lines, plain Markdown, no preamble:
+At most 15 lines, plain Markdown, no preamble. Always print both count lines, even when they are 0
+(ADR 025):
+
+- `Findings: <n>` counts only items you are sure of: one of the three kinds above, with the ADR
+  sentence or the missing entry named.
+- `Needs a decision: <m>` counts items you are unsure of. They never go under Findings and never
+  under Notes. Say "unsure" and why, in one line each.
+- `Notes:` is only for "updates ADR NNN" and what you checked. Nothing in Notes needs action.
 
 ```text
 ADR review: <branch>
@@ -50,9 +57,13 @@ Findings: <n>
 1. [against ADR 011] setup/x.sh:12 pushes to main; ADR 011: "Push only wip/<handle>/* branches".
 2. [needs ADR] .claude/settings.json drops the SessionEnd hook; no ADR records why.
 3. [bookkeeping] docs/onboarding/new.md is not in docs/INDEX.md.
+Needs a decision: <m>
+1. [unsure, ADR 017] setup/claim.sh:40 skips the push with --no-push; unsure whether ADR 017 allows a claim that is not pushed.
 Notes: updates ADR 017.
 ```
 
-With nothing to report, write `Findings: 0` and one line on what you checked. Do not praise, do not
-suggest improvements outside the three kinds above, and do not guess: if you are unsure whether
-something goes against an ADR, say "unsure" and why, in one line.
+With nothing to report, write `Findings: 0`, `Needs a decision: 0` and one line on what you
+checked. Do not praise, do not suggest improvements outside the three kinds above, and do not guess.
+
+Both counts block an automatic merge: a project that lets Claude merge on the review's result needs
+`Findings: 0` and `Needs a decision: 0`. A person reads both lists and decides.
