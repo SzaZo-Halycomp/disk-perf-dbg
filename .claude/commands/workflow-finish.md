@@ -1,7 +1,7 @@
 ---
 description: Close a topic. Merge the base branch in, run the checks, write the final note and status, push and open the PR.
 argument-hint: "[--cleanup]"
-allowed-tools: Bash(./setup/check.sh*), Bash(./setup/cleanup.sh --list), Bash(./setup/usage.sh*), Bash(git status*), Bash(git fetch*), Bash(git merge --no-edit origin/*), Bash(git diff*), Bash(git log*), Bash(gh pr view*), Bash(gh pr create*)
+allowed-tools: Bash(./setup/check.sh*), Bash(./setup/cleanup.sh --list), Bash(./setup/status-file.sh*), Bash(./setup/usage.sh*), Bash(git status*), Bash(git fetch*), Bash(git merge --no-edit origin/*), Bash(git diff*), Bash(git log*), Bash(gh pr view*), Bash(gh pr create*)
 ---
 
 # /workflow-finish
@@ -15,14 +15,19 @@ Otherwise follow these steps in order. If a step fails, stop and tell me what ha
 
 1. **Who and where.** Run `git config team.handle` (empty: stop, tell me to run `./setup/bootstrap.sh`),
    `./setup/base-branch.sh` (`<base>`), `date +%Y-%m-%d`, the time and `hostname`. The branch must be
-   `wip/<handle>/<topic>`. If it is not, stop.
+   `wip/<handle>/<topic>`. If it is not, stop. My status file is the path `./setup/status-file.sh`
+   prints (`<status>`, `team/status/<handle>/<host>.md`, ADR 031).
 
 2. **Clean tree.** Run `git status --porcelain`. If there are changes, show them and ask whether they
    belong to this topic. If yes, stage those files and commit `wip(<topic>): <summary>`. If no, stop.
 
 3. **Bring in `<base>`.** Run `git fetch --prune origin`, then `git merge --no-edit origin/<base>`.
-   - If the only conflict is my own `team/status/<handle>.md`, keep this branch's version:
-     `git show :2:team/status/<handle>.md > team/status/<handle>.md`, `git add` it, `git commit --no-edit`.
+   - If the only conflict is my own `<status>`, keep this branch's version:
+     `git show :2:<status> > <status>`, `git add` it, `git commit --no-edit`. Other hosts' files
+     in `team/status/<handle>/` come in from `<base>` as they are: never edit them.
+   - If the conflict is my old `team/status/<handle>.md`, changed here and removed on `<base>`
+     (ADR 031): run `./setup/status-file.sh --create`, which moves this branch's version to `<status>`,
+     then `git add <status>` and `git commit --no-edit`.
    - Conflicts in the shared files that `docs/onboarding/merge-conflicts.md` covers (index tables,
      settings lists, file lists, AGENTS map rows), when that file exists: resolve them by its rules,
      keep my status file as above, run its checks, show me the resolved hunks and ask before
@@ -35,12 +40,13 @@ Otherwise follow these steps in order. If a step fails, stop and tell me what ha
 5. **ADR review.** If `.claude/agents/adr-reviewer.md` exists, run
    `git diff origin/<base>...HEAD > "$(git rev-parse --git-dir)/team-review.diff"`, then the
    `adr-reviewer` subagent with "Review branch `<branch>`. The diff is in `<that path>`." (ADR 025).
-   If it reports findings, show them and ask whether to continue. Put its result line in the PR body.
+   If `Findings` or `Needs a decision` is above 0, show them and ask whether to continue. Put both
+   count lines in the PR body.
 
 6. **Final session note**, as `/workflow-handoff` step 3 describes (`team/sessions/README.md` format). Next
    steps: what the reviewer should look at, then "after the merge: run `./setup/cleanup.sh`".
 
-7. **Status file** `team/status/<handle>.md`: Updated (date, time, hostname), Last session note. Move
+7. **Status file** `<status>` (this machine's only): Updated (date, time, hostname), Last session note. Move
    the topic from "Now" to the top of "Done recently" as one line ending with "(PR to `<base>`)";
    keep at most 5 items there. Remove this topic's items from "Next". Keep `Issue:` if present.
 

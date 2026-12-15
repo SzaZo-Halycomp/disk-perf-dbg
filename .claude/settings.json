@@ -37,6 +37,8 @@
       "Bash(./setup/context.sh)",
       "Bash(./setup/lessons.sh*)",
       "Bash(./setup/sessions.sh)",
+      "Bash(./setup/drift.sh)",
+      "Bash(./setup/status-file.sh*)",
       "Bash(./setup/rollup.sh*)",
       "Bash(git rev-list --count *)",
       "Bash(./setup/unsaved.sh)",

@@ -3,8 +3,11 @@
 #
 # Usage: ./setup/claim.sh [--force] [--no-push] [--note "<one line>"] <topic> [#<issue>]
 #   1. Stops if a teammate claims the same or a similar topic (setup/who.sh --check), unless --force.
+#      Your own other open claims (other machines) are listed but never block (ADR 029).
 #   2. Switches to wip/<handle>/<topic>; creates it from origin/<base> if it does not exist.
-#   3. Writes the claim into team/status/<handle>.md: Updated, Branch, Issue, and "Now".
+#      Warns when files changed here are also changed on another open WIP branch (ADR 029).
+#   3. Writes the claim into this machine's status file, team/status/<handle>/<host>.md (ADR 031):
+#      Updated, Branch, Issue, and "Now". An old team/status/<handle>.md is moved there first.
 #   4. Commits "chore(claim): <topic>" (only the status file) and pushes the branch with upstream.
 #   5. With #<issue> and a logged-in gh: assigns the issue to you. Without gh it skips quietly.
 #   --note     the one-line description for the "Now" entry (default: "claimed, not started")
@@ -18,7 +21,7 @@ while [ $# -gt 0 ]; do
     --force) force=1 ;;
     --no-push) push=0 ;;
     --note) [ $# -ge 2 ] || { echo "claim: --note needs a value" >&2; exit 2; }; note=$2; shift ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     -*) echo "claim: unknown option: $1" >&2; exit 2 ;;
     \#*) issue=${1#\#} ;;
     *) if [ -z "$topic" ]; then topic=$1; else echo "claim: unexpected argument: $1" >&2; exit 2; fi ;;
@@ -43,7 +46,8 @@ me=$(git config team.handle || true)
 [ -n "$me" ] || die "git config team.handle is empty; run ./setup/bootstrap.sh"
 base=$("$here/base-branch.sh")
 branch="wip/$me/$topic"
-status="team/status/$me.md"
+status=$("$here/status-file.sh")
+old_status="team/status/$me.md"
 
 # Tracked changes would be carried to the new branch or block the switch. Untracked files are fine.
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -55,11 +59,16 @@ GIT_TERMINAL_PROMPT=0 git fetch --prune --quiet origin || die "git fetch failed;
 git rev-parse --verify -q "origin/$base" >/dev/null || die "no origin/$base"
 
 # --- 1. collisions ---
-if hits=$("$here/who.sh" --check "$topic"); then :; else
-  rc=$?
-  [ "$rc" -eq 1 ] || die "who.sh --check failed (exit $rc)"
+if hits=$("$here/who.sh" --check "$topic"); then rc=0; else rc=$?; fi
+[ "$rc" -le 1 ] || die "who.sh --check failed (exit $rc)"
+mine=$(printf '%s\n' "$hits" | grep '^MINE' || true)
+if [ -n "$mine" ]; then
+  echo "Your other open claims with the same or a similar topic (not blocking; ADR 029):"
+  printf '%s\n' "$mine" | sed 's/^MINE *//; s/^/  /'
+fi
+if [ "$rc" -eq 1 ]; then
   echo "Teammates already claim the same or a similar topic:"
-  printf '%s\n' "$hits" | sed 's/^/  /'
+  printf '%s\n' "$hits" | grep -v '^MINE' | sed 's/^/  /'
   if [ "$force" -eq 0 ]; then
     echo "Talk to them first (ADR 007). To claim anyway: ./setup/claim.sh --force $topic"
     exit 3
@@ -81,16 +90,32 @@ else
   new=1
 fi
 if [ "$new" -eq 1 ]; then echo "Branch: $branch (new, from origin/$base)"; else echo "Branch: $branch"; fi
+# Files this branch changes (committed, or untracked files carried along) on other open branches.
+ov=$("$here/who.sh" --overlap 2>/dev/null || true)
+if [ -n "$ov" ]; then
+  echo "Warning: files changed here are also changed on other open WIP branches (ADR 029):"
+  printf '%s\n' "$ov" | sed 's/^OVERLAP *//; s/^/  /'
+  echo "  Agree on who changes them and in which order the branches merge."
+fi
 
 # --- 3. status file ---
 # A branch whose status file is still the base copy has no claim of its own yet: treat it as new.
-if [ "$new" -eq 0 ] && git diff --quiet "origin/$base" HEAD -- "$status" 2>/dev/null; then new=1; fi
-if [ ! -f "$status" ]; then
-  [ -f team/status/_template.md ] || die "no $status and no team/status/_template.md"
-  sed "s/<handle>/$me/" team/status/_template.md > "$status"
-  new=1
+# Before the move to per-host files (ADR 031), the claim was in the old per-person file.
+cmp_file=$status
+if ! git cat-file -e "HEAD:$status" 2>/dev/null && git cat-file -e "HEAD:$old_status" 2>/dev/null; then
+  cmp_file=$old_status
 fi
-stamp="$(date '+%Y-%m-%d %H:%M') on $(hostname | sed 's/\..*//')"
+if [ "$new" -eq 0 ] && git diff --quiet "origin/$base" HEAD -- "$cmp_file" 2>/dev/null; then new=1; fi
+if [ ! -f "$status" ]; then
+  # From the old per-person file if there is one (git rm'd), else from the template (ADR 031).
+  [ -f "$old_status" ] || new=1
+  "$here/status-file.sh" --create >/dev/null
+elif [ -f "$old_status" ]; then
+  "$here/status-file.sh" --create >/dev/null
+fi
+moved=""
+git diff --cached --quiet -- "$old_status" 2>/dev/null || moved=$old_status
+stamp="$(date '+%Y-%m-%d %H:%M') on $(basename "$status" .md)"  # the host, as in the path
 entry="- **$topic**: ${note:-claimed, not started}"
 tmpf=$(mktemp 2>/dev/null || mktemp -t claim)
 trap 'rm -f "$tmpf"' EXIT
@@ -147,11 +172,11 @@ if git cat-file -e "HEAD:$status" 2>/dev/null; then
   [ -n "$changes" ] || git show "HEAD:$status" > "$status"
 fi
 git add -- "$status"
-if git diff --cached --quiet -- "$status"; then
+if git diff --cached --quiet -- "$status" ${moved:+"$moved"}; then
   echo "Status: $status already claims $topic"
 else
   # The pre-commit hook (gitleaks) is noisy; show its output only when it blocks the commit.
-  if ! out=$(git commit -q -m "chore(claim): $topic" -- "$status" 2>&1); then
+  if ! out=$(git commit -q -m "chore(claim): $topic" -- "$status" ${moved:+"$moved"} 2>&1); then
     printf '%s\n' "$out" >&2
     die "commit failed (see above). Never use --no-verify (ADR 010)."
   fi

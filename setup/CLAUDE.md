@@ -9,3 +9,5 @@
   `bootstrap.sh`, which installs gitleaks (pinned version, checksum-verified, `~/.local/bin`, no sudo)
   because commits are blocked without it. `--no-install` turns this off.
 - Run `shellcheck` on every script you change.
+- `setup/check.d/` belongs to the project, not to team-workflow: put the project's own checks there
+  as executable `*.sh` files. `./setup/check.sh` and CI run them; upgrades never touch them (ADR 030).

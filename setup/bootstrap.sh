@@ -190,8 +190,8 @@ fi
 
 # --- Team files -------------------------------------------------------------
 if [ -n "$handle" ]; then
-  if [ -f "team/status/$handle.md" ]; then
-    ok "team/status/$handle.md exists"
+  if [ -d "team/status/$handle" ] || [ -f "team/status/$handle.md" ]; then
+    ok "team/status/$handle exists (one file per machine, ADR 031)"
   else
     warn "you are not in team/ yet. See docs/onboarding/first-day.md, step 6"
   fi
