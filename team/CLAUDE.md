@@ -2,7 +2,9 @@
 
 # team/ folder rules
 
-- Edit only the status file of the current user (`git config team.handle`). Never edit other people's status or member files.
+- Edit only the status file of the current user (`git config team.handle`) on this machine:
+  `team/status/<handle>/<host>.md`, the path `./setup/status-file.sh` prints (ADR 031). Never edit
+  other people's status or member files, or your own files from other machines.
 - Session notes are append-only. Create a new file; do not rewrite existing notes (except a typo fix by their author).
 - Session note path: `sessions/YYYY-MM/YYYY-MM-DD-<handle>-<topic>.md`. If that path exists, add `-2`, `-3`, and so on.
 - Keep notes short (under about 60 lines): facts, decisions, next steps. Never paste transcripts, secrets, or customer data.

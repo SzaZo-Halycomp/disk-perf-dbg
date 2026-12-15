@@ -18,6 +18,16 @@ Follow these steps in order. If a step fails, stop and tell me what happened.
      dashes) from this session and ask me to confirm. Then run
      `git switch -c wip/<handle>/<topic>`, which carries the uncommitted changes along.
    - Never commit to `main` or `<base>`, and never commit to someone else's `wip/` branch.
+   - **Already merged** (ADR 011): on `wip/<handle>/<topic>`, run `git status --porcelain` and
+     `./setup/cleanup.sh --list`. If the tree is clean and a line starts with
+     `merged  wip/<handle>/<topic>`, the topic is in `<base>` (squash merges included) and nothing
+     new happened since. A commit here would never reach `<base>`, so skip steps 3 to 8: no note,
+     no status change, no commit, no push. Run `./setup/usage.sh --collect --dry-run` and say that
+     these rows stay in `.git/team-usage.log` until the next `/workflow-handoff` or
+     `/workflow-finish` on this machine collects them. Then report in at most 3 lines: the branch
+     is merged, run `git switch <base>` and `./setup/cleanup.sh` yourself, and end with
+     "Nothing to save: safe to /clear." If the tree is not clean, that is new work: propose a new
+     topic and go on as in "Otherwise" above, with `git switch -c wip/<handle>/<new-topic>`.
 
 3. **Write the session note** at `team/sessions/<YYYY-MM>/<YYYY-MM-DD>-<handle>-<topic>.md`
    (add `-2`, `-3`, and so on if the file exists). Use the format in `team/sessions/README.md`.
@@ -27,7 +37,9 @@ Follow these steps in order. If a step fails, stop and tell me what happened.
      memory of this chat. Write down anything you would otherwise have to re-explain.
    - Never include transcripts, secrets, tokens, `.env` values or personal data.
 
-4. **Update `team/status/<handle>.md`** (create it from `team/status/_template.md` if missing):
+4. **Update my status file**: run `./setup/status-file.sh --create` and edit the path it prints,
+   `team/status/<handle>/<host>.md` (ADR 031). Each machine writes only its own file; stage the old
+   `team/status/<handle>.md` too if the script removed it.
    Updated (date, time, hostname), Branch, Last session note (path), Now (claimed), Next
    (same as the note's next steps), Blocked, Done recently (keep at most 5 items).
 
