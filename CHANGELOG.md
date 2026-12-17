@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-17
+
 ### Added
 
 - Retention and rollups (SPEC §4.4, M9): every hour the raw points are rolled up into
@@ -11,6 +13,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `rollup_retention_days` is deleted (kept runs and incident windows stay) and the
   database is optimized (a database made since then also gives free space back). The
   Timeline shows the rollups for older ranges. Until now nothing was ever deleted.
+- `README.md`: what fbmon is, step-by-step install on TrueNAS SCALE, the other deploy examples,
+  upgrade and rollback, using it during a hang, data retention and resource use, development.
+- Runs page (M9): rename a run, edit its notes, keep it (its raw data is never deleted),
+  and compare two runs: avg, p50, p95 and max of every metric side by side, biggest
+  changes first. API: `PATCH /api/runs/{id}`, `GET /api/runs/compare?a&b`.
+- Settings page (M9): edit the incident thresholds (0 switches a trigger off), the burst
+  window, the mark keyword and the retention days. They are saved to `fbmon.yaml` (comments
+  kept) and applied without a restart. API: `GET/PUT /api/settings`.
+- Docker test button on the Settings page: checks the socket, counts running containers and
+  looks up `firebird.container`. API: `POST /api/docker/test`.
+- Database card on the Settings page: size, free pages, WAL, disk free and auto_vacuum mode,
+  with a **Compact database** button (VACUUM). It pauses collection and the UI until it ends,
+  and switches a database made before M9 to incremental auto_vacuum.
+  API: `POST /api/store/compact`.
+
+### Fixed
+
+- Retention: the first cleanup on a large database no longer blocks writes for minutes
+  (oldest point found through the index; no automatic `VACUUM` of an older database).
 
 ## [0.1.0] - 2026-12-14
 
