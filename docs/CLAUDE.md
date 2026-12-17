@@ -117,6 +117,10 @@ Retention & rollups, run compare, `keep` flag, settings page, error budgets,
 resource check (light profile < 50 MB RAM, < 2 % CPU), README with deployment
 steps for TrueNAS SCALE.
 ✔ 24 h soak test without memory growth.
+Accepted 2026-12-15 on TrueNAS SCALE 25.10.8 (SPEC §11.6): 24 h soak with host, disks,
+cgroup, zfs, smart, fsync-probe and truenas-jobs; RSS 22.5 MB at start and
+23.8 MB after 24 h (peak 24.3 MB), 12 fds throughout, 0.02 % CPU. Retention and
+rollups, run compare, `keep`, Settings page and README done (PRs #23, #24, #26).
 
 **M10 – Network watch** (ADR 007, SPEC §5.6)
 In order, one PR each: (1) ping targets with name/layer/via, Network page, first-start
