@@ -24,4 +24,8 @@ in order. If a step fails, stop and tell me what it printed. Do not work around 
    "Left to do by hand" list it prints. Then say that the new commands are in use after the PR is
    merged, and that I should run `/clear` and `/workflow-start` on that branch or on the base.
 
+The upgrade keeps the project's CI runner (`runner=` in `.team-workflow-version`; a project without
+it moves to the self-hosted runner). To change it, I run `! ./setup/workflow-update.sh --runner <labels>`
+myself, for example `--runner ubuntu-latest` for GitHub's machines (ADR 034).
+
 Rules: follow `AGENTS.md`. Do not edit managed files by hand (ADR 016, 019): the upgrade does it.
